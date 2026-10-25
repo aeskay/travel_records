@@ -35,6 +35,7 @@ function AppContent() {
   const [currentView, setCurrentView] = useState('dashboard');
   const [currentProject, setCurrentProject] = useState(null);
   const lastBackPressRef = useRef(0);
+  const isExitingRef = useRef(false);
   const [pendingSection, setPendingSection] = useState(null);
   
   // Transfer modal state
@@ -43,30 +44,66 @@ function AppContent() {
 
   // Sync state with history for back button handling
   useEffect(() => {
-    // When view or selection changes, push to history
-    const state = { view: currentView, sectionId: selectedSection?.docId };
+    // When view, selection, or current project changes, push to history
+    const state = {
+      projectId: currentProject?.id || null,
+      view: currentView,
+      sectionId: selectedSection?.docId || null
+    };
     window.history.pushState(state, null, "");
-  }, [currentView, selectedSection?.docId]);
+  }, [currentProject?.id, currentView, selectedSection?.docId]);
 
   useEffect(() => {
     const handlePopState = (event) => {
-      // If we have state in the event, try to navigate back internally
+      if (isExitingRef.current) return;
+
+      // Close open modals first if any
+      if (editingSection) {
+        setEditingSection(null);
+        return;
+      }
+      if (isImportModalOpen) {
+        setIsImportModalOpen(false);
+        return;
+      }
+      if (isManualModalOpen) {
+        setIsManualModalOpen(false);
+        return;
+      }
+      if (transferMode) {
+        setTransferMode(null);
+        setTransferSection(null);
+        return;
+      }
+
+      // If we have a selected section, return to dashboard
       if (selectedSection) {
         setSelectedSection(null);
         setCurrentView('dashboard');
         return;
       }
 
+      // If in another view inside a project, return to dashboard
       if (currentView !== 'dashboard') {
         setCurrentView('dashboard');
         return;
       }
 
-      // If we are already at dashboard and no selection, handle exit warning
+      // If on the trip dashboard, navigate back to All Trips
+      if (currentProject) {
+        setCurrentProject(null);
+        return;
+      }
+
+      // If already at All Trips and no selection, handle exit warning
       const now = Date.now();
       if (now - lastBackPressRef.current < 2000) {
         // Exit app (let browser handle it)
+        isExitingRef.current = true;
         window.history.back();
+        setTimeout(() => {
+          isExitingRef.current = false;
+        }, 2500);
       } else {
         // Prevent default back (which would exit SPA)
         window.history.pushState(null, null, "");
@@ -77,7 +114,16 @@ function AppContent() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [currentView, selectedSection, showToast]);
+  }, [
+    currentProject,
+    currentView,
+    selectedSection,
+    editingSection,
+    isImportModalOpen,
+    isManualModalOpen,
+    transferMode,
+    showToast
+  ]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
