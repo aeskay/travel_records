@@ -476,6 +476,7 @@ function AppContent() {
       {editingSection && (
         <EditSectionModal
           section={editingSection}
+          existingTypes={allTypes}
           onClose={() => setEditingSection(null)}
           onSave={handleEditSection}
         />
