@@ -656,3 +656,50 @@ export const moveSectionToProject = async (section, targetProjectId, targetType,
     await batch.commit();
 };
 
+export const getSectionOccurrencesAcrossProjects = async (sectionShortId, currentProjectId) => {
+    if (!sectionShortId) return [];
+    try {
+        const q = query(sectionsRef, where('id', '==', sectionShortId));
+        const [sectionsSnap, projectsSnap] = await Promise.all([
+            getDocs(q),
+            getDocs(query(projectsRef, orderBy('createdAt', 'desc')))
+        ]);
+
+        const projectsMap = new Map();
+        projectsSnap.docs.forEach(d => {
+            projectsMap.set(d.id, { id: d.id, ...d.data() });
+        });
+
+        const byProject = new Map();
+        snapToData(sectionsSnap).forEach(s => {
+            const pid = s.projectId;
+            if (!pid || pid === currentProjectId) return;
+            const project = projectsMap.get(pid);
+            if (!project) return;
+            const sid = getShortId(s, pid);
+            if (sid !== sectionShortId) return;
+
+            const existing = byProject.get(pid);
+            if (!existing || new Date(s.lastModified || 0) > new Date(existing.section.lastModified || 0)) {
+                byProject.set(pid, {
+                    projectId: pid,
+                    projectName: project.name || pid,
+                    project,
+                    section: { ...s, id: sid, projectId: pid },
+                });
+            }
+        });
+
+        const results = [];
+        projectsMap.forEach((proj, pid) => {
+            if (byProject.has(pid)) {
+                results.push(byProject.get(pid));
+            }
+        });
+        return results;
+    } catch (error) {
+        console.error('Error fetching section occurrences across projects:', error);
+        return [];
+    }
+};
+

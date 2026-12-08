@@ -37,10 +37,25 @@ function AppContent() {
   const lastBackPressRef = useRef(0);
   const isExitingRef = useRef(false);
   const [pendingSection, setPendingSection] = useState(null);
+  const activeProjectIdRef = useRef(null);
   
   // Transfer modal state
   const [transferMode, setTransferMode] = useState(null); // 'clone' or 'move'
   const [transferSection, setTransferSection] = useState(null);
+
+  const selectProject = useCallback((project, nextPendingSection = null) => {
+    const nextId = project?.id || null;
+    activeProjectIdRef.current = nextId;
+    setSections([]);
+    setSelectedSection(null);
+    setCurrentView('dashboard');
+    setFilterType('all');
+    setEditingSection(null);
+    setTransferMode(null);
+    setTransferSection(null);
+    setPendingSection(nextPendingSection);
+    setCurrentProject(project || null);
+  }, []);
 
   // Sync state with history for back button handling
   useEffect(() => {
@@ -91,7 +106,7 @@ function AppContent() {
 
       // If on the trip dashboard, navigate back to All Trips
       if (currentProject) {
-        setCurrentProject(null);
+        selectProject(null);
         return;
       }
 
@@ -122,7 +137,8 @@ function AppContent() {
     isImportModalOpen,
     isManualModalOpen,
     transferMode,
-    showToast
+    showToast,
+    selectProject
   ]);
 
   useEffect(() => {
@@ -138,7 +154,9 @@ function AppContent() {
 
   const loadSections = useCallback(async () => {
     if (!user || !currentProject) return;
-    const data = await getSections(user.username, currentProject.id);
+    const targetProjectId = currentProject.id;
+    const data = await getSections(user.username, targetProjectId);
+    if (activeProjectIdRef.current !== targetProjectId) return;
     setSections(data || []);
   }, [user, currentProject]);
 
@@ -150,17 +168,24 @@ function AppContent() {
 
   // Sync selectedSection with sections state to reflect updates (like status changes)
   useEffect(() => {
-    if (selectedSection) {
+    if (selectedSection && currentProject) {
+      if (selectedSection.projectId && selectedSection.projectId !== currentProject.id) {
+        setSelectedSection(null);
+        return;
+      }
       const updated = sections.find(s => s.docId === selectedSection.docId);
       if (updated && updated !== selectedSection) {
         setSelectedSection(updated);
       }
     }
-  }, [sections, selectedSection]);
+  }, [sections, selectedSection, currentProject]);
 
-  // When navigating from GlobalSearch, select the pending section once sections load
+  // When navigating from GlobalSearch or switching trips, select the pending section once sections load
   useEffect(() => {
-    if (pendingSection && sections.length > 0) {
+    if (pendingSection && currentProject && sections.length > 0) {
+      if (pendingSection.projectId && pendingSection.projectId !== currentProject.id) {
+        return;
+      }
       const found = sections.find(
         s => s.docId === pendingSection.docId || s.id === pendingSection.id
       );
@@ -170,7 +195,7 @@ function AppContent() {
       }
       setPendingSection(null);
     }
-  }, [sections, pendingSection]);
+  }, [sections, pendingSection, currentProject]);
 
   const handleImportComplete = () => {
     loadSections();
@@ -320,7 +345,7 @@ function AppContent() {
       <ProjectSelection
         user={user}
         onSelectProject={(project) => {
-          setCurrentProject(project);
+          selectProject(project);
           // pendingSection will be consumed by the useEffect below
         }}
         onNavigateToSection={(section) => {
@@ -358,7 +383,7 @@ function AppContent() {
         onViewOnMap={handleViewOnMap}
         isAdmin={isAdmin}
         projectName={currentProject.name}
-        onSwitchProject={() => setCurrentProject(null)}
+        onSwitchProject={() => selectProject(null)}
       />
 
       <main className="main-content">
@@ -439,6 +464,10 @@ function AppContent() {
                 onViewOnMap={handleViewOnMap}
                 isAdmin={isAdmin}
                 projectId={currentProject.id}
+                projectName={currentProject.name}
+                onOpenOtherProjectSection={(otherProject, otherSection) => {
+                  selectProject(otherProject, otherSection);
+                }}
               />
             ) : (
               <DashboardView

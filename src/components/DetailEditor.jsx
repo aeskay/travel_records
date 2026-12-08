@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDetails, addDetail, updateDetail, deleteDetail, addSection, subscribeToDetails } from '../db';
 import { getAccurateCurrentPosition } from '../utils/geoUtils';
 import { fetchWeather, formatWeatherString } from '../utils/weatherUtils';
-import { History, Save, Edit3, Camera, Mic, X, Image as LucideImage, Square, Trash2, Check, RotateCcw, RefreshCw, Bold, Italic, Underline, Link, List, ListOrdered, RemoveFormatting, Strikethrough } from 'lucide-react';
+import { History, Save, Edit3, Camera, Mic, X, Image as LucideImage, Square, Trash2, Check, RotateCcw, RefreshCw, Bold, Italic, Underline, Link, List, ListOrdered, RemoveFormatting, Strikethrough, ExternalLink } from 'lucide-react';
 import ImageResizer from './ImageResizer';
 import ImageLightbox from './ImageLightbox';
 import { useUser } from '../context/UserContext';
@@ -11,7 +11,7 @@ import { useVoiceLogger } from '../hooks/useVoiceLogger';
 import { useLocation } from '../context/LocationContext';
 import { saveLocalMedia, getLocalMedia } from '../utils/mediaStore';
 
-const DetailEditor = ({ section, onUpdate }) => {
+const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
     const { user } = useUser();
     const { showAlert, showConfirm } = useNotification();
     const [details, setDetails] = useState([]);
@@ -79,6 +79,7 @@ const DetailEditor = ({ section, onUpdate }) => {
 
     // Real-time subscription
     useEffect(() => {
+        setDetails([]);
         if (!section?.docId || !user) return;
 
         const unsubscribe = subscribeToDetails(section.docId, user.username, (newDetails) => {
@@ -230,7 +231,7 @@ const DetailEditor = ({ section, onUpdate }) => {
 
     const handleSaveNew = async () => {
         // Remove isSaving check to allow multiple sends
-        if (!editorRef.current || !user) return;
+        if (readOnly || !editorRef.current || !user) return;
         let content = editorRef.current.innerHTML;
 
         const hasText = editorRef.current.textContent.trim().length > 0;
@@ -349,6 +350,7 @@ const DetailEditor = ({ section, onUpdate }) => {
     };
 
     const handleDelete = async (id) => {
+        if (readOnly) return;
         if (await showConfirm("Are you sure you want to delete this note?")) {
             await deleteDetail(id, user.username);
             // Update parent section timestamp
@@ -362,7 +364,7 @@ const DetailEditor = ({ section, onUpdate }) => {
     };
 
     const handleUpdate = async (detailToUpdate, newContent) => {
-        if (!detailToUpdate) return;
+        if (readOnly || !detailToUpdate) return;
 
         await updateDetail({
             ...detailToUpdate,
@@ -409,10 +411,11 @@ const DetailEditor = ({ section, onUpdate }) => {
                         <div className="timeline-dot"></div>
                         <HistoryItem
                             detail={detail}
-                            isEditing={editingId === detail.id}
+                            readOnly={readOnly}
+                            isEditing={!readOnly && editingId === detail.id}
                             transcribeAudio={transcribeAudio}
                             modelProgress={modelProgress}
-                            onEditStart={() => setEditingId(detail.id)}
+                            onEditStart={() => !readOnly && setEditingId(detail.id)}
                             onEditCancel={() => setEditingId(null)}
                             onEditSave={(content) => handleUpdate(detail, content)}
                             onDelete={() => handleDelete(detail.id)}
@@ -431,6 +434,60 @@ const DetailEditor = ({ section, onUpdate }) => {
             </div>
 
             {/* Main Editor (Now at Bottom) */}
+            {readOnly ? (
+                <div
+                    style={{
+                        background: 'hsl(var(--muted) / 0.35)',
+                        border: '1px solid hsl(var(--border))',
+                        borderRadius: 'var(--radius)',
+                        padding: '1rem',
+                        marginTop: 'auto',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.75rem',
+                        textAlign: 'center',
+                    }}
+                >
+                    <span className="text-sm font-medium text-muted">
+                        Go back to <strong style={{ color: 'hsl(var(--foreground))' }}>{currentTripName || 'the current trip'}</strong> to add new information.
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: '0.625rem' }}>
+                        {onReturnToCurrentTrip && (
+                            <button
+                                type="button"
+                                onClick={onReturnToCurrentTrip}
+                                className="btn"
+                                style={{
+                                    background: '#16a34a',
+                                    color: '#ffffff',
+                                    fontSize: '0.85rem',
+                                    padding: '0.5rem 0.9rem',
+                                }}
+                            >
+                                <RotateCcw size={15} /> Go back to {currentTripName || 'current trip'}
+                            </button>
+                        )}
+                        {onOpenOtherTrip && (
+                            <button
+                                type="button"
+                                onClick={onOpenOtherTrip}
+                                className="btn"
+                                style={{
+                                    background: '#dc2626',
+                                    color: '#ffffff',
+                                    fontSize: '0.85rem',
+                                    padding: '0.5rem 0.9rem',
+                                }}
+                                title={`Switch to ${viewingTripName || 'this trip'} to modify this section`}
+                            >
+                                <ExternalLink size={15} /> Open in {viewingTripName || 'other trip'}
+                            </button>
+                        )}
+                    </div>
+                </div>
+            ) : (
             <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-lg shadow-sm overflow-hidden mt-auto flex flex-col">
                 {/* Rich Text Toolbar */}
                 <div className="rich-text-toolbar">
@@ -659,6 +716,7 @@ const DetailEditor = ({ section, onUpdate }) => {
                     </button>
                 </div>
             </div>
+            )}
 
             {/* Image Lightbox Popup */}
             {lightboxSrc && (
@@ -671,7 +729,7 @@ const DetailEditor = ({ section, onUpdate }) => {
 import React from 'react';
 
 // Subcomponent for individual history items to handle edit state
-const HistoryItem = React.memo(({ detail, isEditing, transcribeAudio, modelProgress, onEditStart, onEditCancel, onEditSave, onDelete, onImageClick }) => {
+const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcribeAudio, modelProgress, onEditStart, onEditCancel, onEditSave, onDelete, onImageClick }) => {
     const itemRef = useRef(null);
     const [selectedImg, setSelectedImg] = useState(null);
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -827,6 +885,7 @@ const HistoryItem = React.memo(({ detail, isEditing, transcribeAudio, modelProgr
                     )}
                 </div>
 
+                {!readOnly && (
                 <div className="flex gap-1 opacity-0 hover:opacity-100 transition-opacity group-hover:opacity-100">
                     {isEditing ? (
                         <>
@@ -865,6 +924,7 @@ const HistoryItem = React.memo(({ detail, isEditing, transcribeAudio, modelProgr
                         </>
                     )}
                 </div>
+                )}
             </div>
 
             {isEditing ? (
@@ -1044,6 +1104,7 @@ const HistoryItem = React.memo(({ detail, isEditing, transcribeAudio, modelProgr
     return prevProps.detail.id === nextProps.detail.id &&
            prevProps.detail.content === nextProps.detail.content &&
            prevProps.detail.status === nextProps.detail.status &&
+           prevProps.readOnly === nextProps.readOnly &&
            prevProps.isEditing === nextProps.isEditing &&
            prevProps.modelProgress === nextProps.modelProgress;
 });
