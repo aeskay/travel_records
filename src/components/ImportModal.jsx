@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { Upload, AlertTriangle, X, Check, GitMerge } from 'lucide-react';
+import { Upload, AlertTriangle, X, Check, GitMerge, Layers } from 'lucide-react';
 import { parseCSV, analyzeImport } from '../utils/csvImporter';
 import { addSections } from '../db';
 import { useUser } from '../context/UserContext';
@@ -104,7 +104,7 @@ const ImportModal = ({ onClose, onImportComplete, projectId }) => {
             <div className="modal-content fade-in">
                 <div className="modal-header">
                     <h2>Import Sections</h2>
-                    <button className="btn btn-glass" onClick={onClose}><X size={20} /></button>
+                    <button type="button" className="btn btn-glass" onClick={onClose} aria-label="Close"><X size={20} /></button>
                 </div>
 
                 <div className="modal-body">
@@ -162,6 +162,40 @@ const ImportModal = ({ onClose, onImportComplete, projectId }) => {
                                 </div>
                             </div>
 
+                            {/* Cross-trip matches */}
+                            {report.crossTripMatches?.length > 0 && (
+                                <div style={{ marginTop: '1rem' }}>
+                                    <h3 style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '0.5rem' }}>
+                                        <Layers size={16} color="#2563eb" /> Matches Sections in Other Trips ({report.crossTripMatches.length})
+                                    </h3>
+                                    <p style={{ fontSize: '0.8rem', color: 'hsl(var(--muted-foreground))', marginBottom: '0.5rem' }}>
+                                        These Section IDs already exist in other trips. Verify they are the same physical section before importing (or rename them in your CSV if they are different).
+                                    </p>
+                                    <div className="conflict-list" style={{ maxHeight: '160px', overflowY: 'auto' }}>
+                                        {report.crossTripMatches.map((m, idx) => (
+                                            <div key={idx} className="conflict-item" style={{ padding: '0.5rem 0.75rem', cursor: 'default', flexDirection: 'column', gap: '2px' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                    <strong>#{m.sectionId}</strong>
+                                                    <span style={{
+                                                        fontSize: '0.72rem',
+                                                        padding: '1px 6px',
+                                                        borderRadius: '999px',
+                                                        background: 'rgba(59, 130, 246, 0.12)',
+                                                        color: '#2563eb',
+                                                        fontWeight: 500,
+                                                    }}>
+                                                        Also in: {m.matchedTrips.join(', ')}
+                                                    </span>
+                                                </div>
+                                                <div style={{ fontSize: '0.75rem', color: 'hsl(var(--muted-foreground))' }}>
+                                                    Existing: Hwy {m.existingSection?.highway || 'N/A'} · Type: {m.existingSection?.type || 'N/A'} · Coords: {m.existingSection?.coordinates || 'N/A'}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Mergeable sections */}
                             {report.mergeable.length > 0 && (
                                 <div style={{ marginTop: '1rem' }}>
@@ -210,9 +244,9 @@ const ImportModal = ({ onClose, onImportComplete, projectId }) => {
                 </div>
 
                 <div className="modal-footer">
-                    <button onClick={onClose} className="btn btn-glass">Cancel</button>
+                    <button type="button" onClick={onClose} className="btn btn-glass">Cancel</button>
                     {report && (
-                        <button onClick={handleImport} className="btn btn-primary" disabled={totalImportCount === 0}>
+                        <button type="button" onClick={handleImport} className="btn btn-primary" disabled={totalImportCount === 0}>
                             <Check size={18} /> Import {totalImportCount}
                         </button>
                     )}

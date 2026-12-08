@@ -703,3 +703,63 @@ export const getSectionOccurrencesAcrossProjects = async (sectionShortId, curren
     }
 };
 
+export const getAllSectionsCatalog = async (currentProjectId = null) => {
+    try {
+        const [sectionsSnap, projectsSnap] = await Promise.all([
+            getDocs(sectionsRef),
+            getDocs(query(projectsRef, orderBy('createdAt', 'desc')))
+        ]);
+
+        const projectsMap = new Map();
+        projectsSnap.docs.forEach(d => {
+            projectsMap.set(d.id, { id: d.id, ...d.data() });
+        });
+
+        const perProjectSection = new Map();
+        snapToData(sectionsSnap).forEach(s => {
+            const pid = s.projectId;
+            if (!pid || !projectsMap.has(pid)) return;
+            const sid = getShortId(s, pid);
+            if (!sid) return;
+
+            const key = `${pid}__${sid}`;
+            const existing = perProjectSection.get(key);
+            if (!existing || new Date(s.lastModified || 0) > new Date(existing.lastModified || 0)) {
+                perProjectSection.set(key, { ...s, id: sid, projectId: pid });
+            }
+        });
+
+        const bySectionId = new Map();
+        perProjectSection.forEach(sec => {
+            const proj = projectsMap.get(sec.projectId);
+            let entry = bySectionId.get(sec.id);
+            if (!entry) {
+                entry = {
+                    id: sec.id,
+                    inCurrentTrip: false,
+                    latestSection: sec,
+                    trips: [],
+                };
+                bySectionId.set(sec.id, entry);
+            }
+            if (sec.projectId === currentProjectId) {
+                entry.inCurrentTrip = true;
+            }
+            entry.trips.push({
+                projectId: sec.projectId,
+                projectName: proj?.name || sec.projectId,
+                section: sec,
+                isCurrent: sec.projectId === currentProjectId,
+            });
+            if (new Date(sec.lastModified || 0) > new Date(entry.latestSection.lastModified || 0)) {
+                entry.latestSection = sec;
+            }
+        });
+
+        return Array.from(bySectionId.values()).sort((a, b) => a.id.localeCompare(b.id));
+    } catch (error) {
+        console.error('Error building sections catalog:', error);
+        return [];
+    }
+};
+

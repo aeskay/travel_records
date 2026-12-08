@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import { getSections } from '../db';
+import { getSections, getAllSectionsCatalog } from '../db';
 
 // Helper to calculate distance between two coordinates in meters
 const getDistanceFromLatLonInMeters = (lat1, lon1, lat2, lon2) => {
@@ -106,15 +106,33 @@ export const parseCSV = (file) => {
 export const analyzeImport = async (parsedData, username, projectId) => {
     const sectionsToAnalyze = Array.isArray(parsedData) ? parsedData : (parsedData.sections || []);
 
-    const existingSections = await getSections(username, projectId);
+    const [existingSections, catalog] = await Promise.all([
+        getSections(username, projectId),
+        getAllSectionsCatalog(projectId),
+    ]);
+    const catalogById = new Map(catalog.map(entry => [entry.id.toLowerCase(), entry]));
+
     const report = {
         newOrUpdates: [],      // Completely new sections
         mergeable: [],         // Existing sections with new field data to merge
         duplicates: [],        // Exact duplicates (no new data)
+        crossTripMatches: [],  // Section IDs that already exist in other trips
         errors: [],
     };
 
     for (const section of sectionsToAnalyze) {
+        const catEntry = catalogById.get(String(section.id).trim().toLowerCase());
+        const otherTrips = catEntry ? catEntry.trips.filter(t => !t.isCurrent) : [];
+        if (otherTrips.length > 0) {
+            report.crossTripMatches.push({
+                sectionId: section.id,
+                matchedId: catEntry.id,
+                newSection: section,
+                existingSection: catEntry.latestSection,
+                matchedTrips: otherTrips.map(t => t.projectName),
+            });
+        }
+
         const existingById = existingSections.find(s => s.id === section.id);
 
         if (existingById) {

@@ -168,7 +168,7 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
                             }}
                         >
                             <span style={{ color: 'hsl(var(--foreground))' }}>
-                                Viewing historical record from <strong>{displayedProjectName}</strong> (Read-only)
+                                Viewing record from <strong>{displayedProjectName}</strong>
                             </span>
                             <button
                                 type="button"

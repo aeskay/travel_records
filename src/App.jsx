@@ -499,6 +499,7 @@ function AppContent() {
             setIsManualModalOpen(false);
           }}
           existingTypes={sections.map(s => s.type)}
+          projectId={currentProject?.id}
         />
       )}
 
