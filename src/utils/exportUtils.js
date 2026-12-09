@@ -30,6 +30,7 @@ export const exportToExcel = async (sections, username, showAlert, daysPlan = []
                 Date: dayDate,
                 Type: s.type || 'Uncategorized',
                 Status: s.status || 'Pending',
+                Tags: Array.isArray(s.tags) ? s.tags.join(', ') : '',
             Highway: s.highway || '',
             District: s.district || '',
             City: s.city || '',

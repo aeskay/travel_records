@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Upload, Plus, Search, ChevronDown, ChevronUp, CheckCircle, Settings as SettingsIcon, Printer, MapPinned, ArrowLeft } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Upload, Plus, Search, ChevronDown, ChevronUp, CheckCircle, Settings as SettingsIcon, Printer, MapPinned, ArrowLeft, CloudDownload, RefreshCw } from 'lucide-react';
 import SectionActionMenu from './SectionActionMenu';
+import SyncStatusButton from './SyncStatusButton';
 import { printSections } from '../utils/printUtils';
 
 const Sidebar = ({
@@ -28,7 +29,12 @@ const Sidebar = ({
     projectName,
     onSwitchProject,
     onClone,
-    onMove
+    onMove,
+    pendingMedia = { localCount: 0, remoteCount: 0 },
+    onTriggerSync = null,
+    isSyncingMedia = false,
+    onPrepareOffline = null,
+    isCachingOffline = false
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
     const [expandedGroups, setExpandedGroups] = useState({});
@@ -70,18 +76,14 @@ const Sidebar = ({
         <aside className={`sidebar ${isCollapsed ? 'collapsed' : 'open'}`}>
             {/* Header */}
             <div className="sidebar-header flex justify-between items-center relative">
-                <div style={{ position: 'absolute', top: '8px', right: '40px', background: 'hsl(var(--card))', padding: '2px 6px', borderRadius: '12px', border: '1px solid hsl(var(--border))', fontSize: '0.65rem', display: 'flex', alignItems: 'center', gap: '4px', zIndex: 10 }}>
-                    {isOnline ? (
-                        <>
-                            <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e' }} />
-                            <span style={{ color: '#22c55e' }}>Online</span>
-                        </>
-                    ) : (
-                        <>
-                            <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#ef4444' }} />
-                            <span style={{ color: '#ef4444' }}>Offline</span>
-                        </>
-                    )}
+                <div style={{ position: 'absolute', top: '8px', right: '40px', zIndex: 10 }}>
+                    <SyncStatusButton
+                        isOnline={isOnline}
+                        isSyncing={isSyncingMedia}
+                        localPendingCount={pendingMedia.localCount}
+                        remotePendingCount={pendingMedia.remoteCount}
+                        onSync={onTriggerSync}
+                    />
                 </div>
                 <div className="flex-1 overflow-hidden mr-8">
                     <h2
@@ -236,18 +238,33 @@ const Sidebar = ({
                             <span>Trip Map</span>
                         </button>
                         <button
+                            type="button"
                             onClick={() => printSections(allSections || [], username)}
                             className="btn btn-ghost"
-                            style={{ flexDirection: 'column', gap: '4px', padding: '0.5rem', fontSize: '0.7rem', minWidth: '60px' }}
+                            style={{ flexDirection: 'column', gap: '4px', padding: '0.5rem', fontSize: '0.7rem', minWidth: '54px' }}
                             title="Print all sections to PDF"
                         >
                             <Printer size={20} />
                             <span>Print All</span>
                         </button>
+                        {onPrepareOffline && (
+                            <button
+                                type="button"
+                                onClick={onPrepareOffline}
+                                disabled={isCachingOffline}
+                                className="btn btn-ghost"
+                                style={{ flexDirection: 'column', gap: '4px', padding: '0.5rem', fontSize: '0.7rem', minWidth: '54px' }}
+                                title="Cache trip data for offline field work"
+                            >
+                                {isCachingOffline ? <RefreshCw size={20} className="animate-spin" /> : <CloudDownload size={20} />}
+                                <span>{isCachingOffline ? 'Caching' : 'Offline'}</span>
+                            </button>
+                        )}
                         <button
+                            type="button"
                             onClick={onOpenSettings}
                             className="btn btn-ghost"
-                            style={{ flexDirection: 'column', gap: '4px', padding: '0.5rem', fontSize: '0.7rem', minWidth: '60px' }}
+                            style={{ flexDirection: 'column', gap: '4px', padding: '0.5rem', fontSize: '0.7rem', minWidth: '54px' }}
                         >
                             <SettingsIcon size={20} />
                             <span>Settings</span>

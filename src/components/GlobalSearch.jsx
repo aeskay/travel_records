@@ -90,7 +90,7 @@ const GlobalSearch = ({ projects, onNavigate }) => {
             for (const project of projects) {
                 const sections = allSectionsRef.current[project.id] || [];
                 for (const section of sections) {
-                    const fields = [section.id, section.name, section.type, section.street, section.location];
+                    const fields = [section.id, section.name, section.type, section.highway, section.city, section.county, section.district];
                     const matchedField = fields.find(f => matchesQuery(f, trimmed));
                     if (matchedField) sectionMatches.push({ project, section, matchField: matchedField });
                     if (allDetailsRef.current) {

@@ -1,4 +1,37 @@
 import { getDetails } from '../db';
+import { getLocalMedia } from './mediaStore';
+import { sanitizeHtml } from './sanitizeHtml';
+
+const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+});
+
+const hydrateHtmlForPrint = async (rawHtml) => {
+    const clean = sanitizeHtml(rawHtml || '');
+    if (!clean.includes('local-media://')) return clean;
+    try {
+        const doc = new DOMParser().parseFromString(clean, 'text/html');
+        const imgs = doc.querySelectorAll('img[src^="local-media://"], img[data-media-id]');
+        for (const img of imgs) {
+            const rawSrc = img.getAttribute('src') || '';
+            const id = img.getAttribute('data-media-id') || (rawSrc.startsWith('local-media://') ? rawSrc.replace('local-media://', '') : '');
+            if (!id) continue;
+            const blob = await getLocalMedia(id);
+            if (blob) {
+                img.src = await blobToDataUrl(blob);
+            } else if (rawSrc.startsWith('local-media://')) {
+                img.removeAttribute('src');
+                img.alt = 'Media pending sync from another device';
+            }
+        }
+        return doc.body.innerHTML;
+    } catch {
+        return clean;
+    }
+};
 
 /**
  * Generate a print-friendly HTML page for one or more sections.
@@ -29,13 +62,19 @@ export const printSections = async (sections, username) => {
         return (a.id || '').localeCompare(b.id || '');
     });
 
-    // 3. Fetch details for all sections in parallel
+    // 3. Fetch details for all sections in parallel and hydrate/sanitize HTML
     const detailsMap = {};
     await Promise.all(
         sectionList.map(async (section) => {
             try {
                 // Map by docId for unique lookup
-                detailsMap[section.docId] = await getDetails(section.docId, username);
+                const rawDetails = await getDetails(section.docId, username);
+                detailsMap[section.docId] = await Promise.all(
+                    (rawDetails || []).map(async (d) => ({
+                        ...d,
+                        safeContent: await hydrateHtmlForPrint(d.content),
+                    }))
+                );
             } catch {
                 detailsMap[section.docId] = [];
             }
@@ -46,12 +85,13 @@ export const printSections = async (sections, username) => {
     const pagesHtml = sectionList.map((section, idx) => {
         const details = detailsMap[section.docId] || [];
         const pageBreak = idx > 0 ? 'page-break-before: always;' : '';
+        const tagsStr = Array.isArray(section.tags) && section.tags.length > 0 ? section.tags.join(', ') : '';
 
         const notesHtml = details.length > 0
             ? details.map(d => `
                 <div class="note">
                     <div class="note-date">${new Date(d.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</div>
-                    <div class="note-content">${d.content}</div>
+                    <div class="note-content">${d.safeContent}</div>
                 </div>
             `).join('')
             : '<p class="no-notes">No notes recorded.</p>';
@@ -72,6 +112,7 @@ export const printSections = async (sections, username) => {
                     <tr>
                         <td><strong>Start Coords:</strong> ${section.coordinates || 'N/A'}</td>
                         ${section.endCoordinates ? `<td><strong>End Coords:</strong> ${section.endCoordinates}</td>` : ''}
+                        ${tagsStr ? `<td><strong>Tags:</strong> ${tagsStr}</td>` : ''}
                     </tr>
                 </table>
                 <h2>Activity & Notes</h2>

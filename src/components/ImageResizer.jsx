@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Trash2, PenTool } from 'lucide-react';
 
-const ImageResizer = ({ image, onRemove, onDeselect }) => {
+const ImageResizer = ({ image, onRemove, onAnnotate, onDeselect }) => {
     const [rect, setRect] = useState(null);
     const [isResizing, setIsResizing] = useState(false);
 
@@ -89,8 +89,37 @@ const ImageResizer = ({ image, onRemove, onDeselect }) => {
                 zIndex: 10
             }}
         >
+            {/* Annotate Button */}
+            {onAnnotate && (
+                <button
+                    type="button"
+                    title="Annotate Photo"
+                    onMouseDown={(e) => { e.stopPropagation(); onAnnotate(); }}
+                    style={{
+                        position: 'absolute',
+                        top: -15,
+                        right: 14,
+                        background: 'hsl(var(--primary))',
+                        color: 'white',
+                        border: 'none',
+                        borderRadius: '50%',
+                        width: 24,
+                        height: 24,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        pointerEvents: 'auto'
+                    }}
+                >
+                    <PenTool size={13} />
+                </button>
+            )}
+
             {/* Delete Button */}
             <button
+                type="button"
+                title="Remove Photo"
                 onMouseDown={(e) => { e.stopPropagation(); onRemove(); }}
                 style={{
                     position: 'absolute',

@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { collection, query, where, onSnapshot, doc, updateDoc } from 'firebase/firestore';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { collection, query, where, onSnapshot, getDocs, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { getLocalMedia } from '../utils/mediaStore';
 import { useUser } from '../context/UserContext';
@@ -63,19 +63,19 @@ const compressImageToFit = async (blob, maxBytes) => {
 
 export const useMediaSync = () => {
     const { user } = useUser();
+    const [isSyncing, setIsSyncing] = useState(false);
+    const isProcessingRef = useRef(false);
 
-    useEffect(() => {
-        if (!user) return;
+    const processSnapshotDocs = useCallback(async (docs) => {
+        if (!navigator.onLine || isProcessingRef.current) return { uploaded: 0, skippedRemote: 0, tooLarge: 0 };
+        isProcessingRef.current = true;
+        setIsSyncing(true);
+        let uploaded = 0;
+        let skippedRemote = 0;
+        let tooLarge = 0;
 
-        const q = query(
-            collection(db, 'details'),
-            where('hasPendingMedia', '==', true)
-        );
-
-        const unsubscribe = onSnapshot(q, async (snapshot) => {
-            if (!navigator.onLine) return; // Only process if online
-
-            for (const document of snapshot.docs) {
+        try {
+            for (const document of docs) {
                 const detail = document.data();
                 if (!detail.pendingMedia || detail.pendingMedia.length === 0) continue;
 
@@ -92,8 +92,9 @@ export const useMediaSync = () => {
                     try {
                         const blob = await getLocalMedia(mediaId);
                         if (!blob) {
-                            // Blob not on this device (it was created on another device and hasn't synced yet)
+                            // Blob not on this device (created on another device)
                             stillPending.push(mediaId);
+                            skippedRemote++;
                             continue;
                         }
 
@@ -112,8 +113,6 @@ export const useMediaSync = () => {
                             dataUrl = await blobToDataUrl(blob);
                         }
 
-                        // Ensure data-media-id is preserved on the tag so the capturing device
-                        // always loads its full-resolution original blob from local IndexedDB
                         const hasDataAttr = new RegExp(`data-media-id="${mediaId}"`, 'i').test(updatedContent);
                         if (hasDataAttr) {
                             updatedContent = updatedContent.replaceAll(`local-media://${mediaId}`, dataUrl);
@@ -125,33 +124,89 @@ export const useMediaSync = () => {
                             updatedContent = updatedContent.replaceAll(`local-media://${mediaId}`, dataUrl);
                         }
 
-                        // NOTE: We intentionally DO NOT delete the local media from IndexedDB
-                        // so this device retains the 100% uncompressed original quality locally.
                         syncedCount++;
                     } catch (err) {
                         console.error('Failed to sync media:', mediaId, err);
-                        stillPending.push(mediaId); // Retry later
+                        stillPending.push(mediaId);
                     }
                 }
 
-                // If any pending media was synced, update Firestore
                 if (syncedCount > 0) {
+                    const encodedBytes = new Blob([updatedContent]).size;
+                    const detailRef = doc(db, 'details', document.id);
+                    if (encodedBytes > 950_000) {
+                        console.warn(`Detail ${document.id} exceeds Firestore 1 MiB limit after media encoding (${encodedBytes} bytes).`);
+                        tooLarge++;
+                        try {
+                            await updateDoc(detailRef, {
+                                mediaSyncError: 'Media too large for Firestore 1 MB document limit (kept locally on device).'
+                            });
+                        } catch (err) {
+                            console.error('Failed to record mediaSyncError:', err);
+                        }
+                        continue;
+                    }
+
                     try {
-                        const detailRef = doc(db, 'details', document.id);
                         await updateDoc(detailRef, {
                             content: updatedContent,
                             pendingMedia: stillPending,
-                            hasPendingMedia: stillPending.length > 0
+                            hasPendingMedia: stillPending.length > 0,
+                            mediaSyncError: null
                         });
+                        uploaded += syncedCount;
                     } catch (err) {
                         console.error('Failed to update detail after media sync:', err);
                     }
                 }
             }
+        } finally {
+            isProcessingRef.current = false;
+            setIsSyncing(false);
+        }
+
+        return { uploaded, skippedRemote, tooLarge };
+    }, []);
+
+    useEffect(() => {
+        if (!user) return;
+
+        const q = query(
+            collection(db, 'details'),
+            where('hasPendingMedia', '==', true)
+        );
+
+        let latestDocs = [];
+
+        const unsubscribe = onSnapshot(q, async (snapshot) => {
+            latestDocs = snapshot.docs;
+            await processSnapshotDocs(latestDocs);
         });
 
-        return () => unsubscribe();
-    }, [user]);
+        const handleOnline = () => {
+            if (latestDocs.length > 0) {
+                processSnapshotDocs(latestDocs);
+            }
+        };
+        window.addEventListener('online', handleOnline);
+
+        return () => {
+            unsubscribe();
+            window.removeEventListener('online', handleOnline);
+        };
+    }, [user, processSnapshotDocs]);
+
+    const triggerSync = useCallback(async () => {
+        if (!user) return { uploaded: 0, skippedRemote: 0, tooLarge: 0 };
+        const q = query(
+            collection(db, 'details'),
+            where('hasPendingMedia', '==', true)
+        );
+        const snap = await getDocs(q);
+        return processSnapshotDocs(snap.docs);
+    }, [user, processSnapshotDocs]);
+
+    return { triggerSync, isSyncing };
 };
 
 

@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { Map, MapPin, Printer, BookLock, X, Save, ExternalLink, RotateCcw } from 'lucide-react';
-import { getPrivateNote, savePrivateNote, getSectionOccurrencesAcrossProjects } from '../db';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Map, MapPin, Printer, BookLock, X, Save, ExternalLink, RotateCcw, ChevronLeft, ChevronRight, Plus, CheckCircle2, Circle } from 'lucide-react';
+import { addSection, getPrivateNote, savePrivateNote, getSectionOccurrencesAcrossProjects } from '../db';
 import DetailEditor from './DetailEditor';
 import ErrorBoundary from './ErrorBoundary';
 import { useUser } from '../context/UserContext';
@@ -8,9 +8,13 @@ import SectionActionMenu from './SectionActionMenu';
 import { printSections } from '../utils/printUtils';
 import SectionWeatherPanel from './SectionWeatherPanel';
 
-const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeType, onDeleteSection, onEdit, onClone, onMove, onViewOnMap, isAdmin, projectId, projectName, onOpenOtherProjectSection }) => {
+const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeType, onDeleteSection, onEdit, onClone, onMove, onViewOnMap, isAdmin, projectId, projectName, onOpenOtherProjectSection, orderedSections = [], onSelectSection = null }) => {
     const { user } = useUser();
     const [showPrivateNote, setShowPrivateNote] = useState(false);
+    const [customTag, setCustomTag] = useState('');
+    const [showTagInput, setShowTagInput] = useState(false);
+    const [savingEval, setSavingEval] = useState(false);
+    const tagBoxRef = useRef(null);
 
     const occurrenceKey = `${projectId || ''}_${section?.docId || section?.id || ''}`;
     const [occurrenceState, setOccurrenceState] = useState({ key: '', items: [] });
@@ -22,6 +26,16 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
     const setSelectedOccurrenceProjectId = (nextProjectId) => {
         setSelectionState({ key: occurrenceKey, projectId: nextProjectId });
     };
+
+    useEffect(() => {
+        const handleOutside = (e) => {
+            if (tagBoxRef.current && !tagBoxRef.current.contains(e.target)) {
+                setShowTagInput(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutside);
+        return () => document.removeEventListener('mousedown', handleOutside);
+    }, []);
 
     useEffect(() => {
         let active = true;
@@ -73,6 +87,63 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
         setShowPrivateNote(false);
     };
 
+    const handleSaveFieldEval = async (updates) => {
+        if (!user || !projectId || !section) return;
+        setSavingEval(true);
+        try {
+            await addSection({ ...section, ...updates }, user.username, projectId);
+            if (onUpdate) onUpdate();
+        } finally {
+            setSavingEval(false);
+        }
+    };
+
+    const handleAddTag = (tagToAdd) => {
+        const trimmed = String(tagToAdd || '').trim();
+        if (!trimmed) return;
+        const currentTags = Array.isArray(section.tags) ? section.tags : [];
+        if (!currentTags.some(t => t.toLowerCase() === trimmed.toLowerCase())) {
+            handleSaveFieldEval({ tags: [...currentTags, trimmed] });
+        }
+        setCustomTag('');
+        setShowTagInput(false);
+    };
+
+    const handleRemoveTag = (tagToRemove) => {
+        const currentTags = Array.isArray(section.tags) ? section.tags : [];
+        handleSaveFieldEval({ tags: currentTags.filter(t => t !== tagToRemove) });
+    };
+
+    const existingTripTags = useMemo(() => {
+        const set = new Set();
+        orderedSections.forEach(s => {
+            if (Array.isArray(s.tags)) {
+                s.tags.forEach(t => {
+                    const trimmed = String(t || '').trim();
+                    if (trimmed) set.add(trimmed);
+                });
+            }
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [orderedSections]);
+
+    const currentSectionTags = useMemo(
+        () => (Array.isArray(section?.tags) ? section.tags : []),
+        [section?.tags]
+    );
+
+    const tagSuggestions = useMemo(() => {
+        const q = customTag.trim().toLowerCase();
+        return existingTripTags
+            .filter(t => !currentSectionTags.some(cur => cur.toLowerCase() === t.toLowerCase()))
+            .filter(t => !q || t.toLowerCase().includes(q))
+            .slice(0, 8);
+    }, [existingTripTags, currentSectionTags, customTag]);
+
+    const currentOrderedIdx = orderedSections.findIndex(s => s.docId === section?.docId);
+    const prevSection = currentOrderedIdx > 0 ? orderedSections[currentOrderedIdx - 1] : null;
+    const nextSection = currentOrderedIdx >= 0 && currentOrderedIdx < orderedSections.length - 1 ? orderedSections[currentOrderedIdx + 1] : null;
+
     if (!section || !section.id) return (
         <div style={{ padding: '2rem', textAlign: 'center', opacity: 0.5 }}>
             <p>No section selected or data is invalid.</p>
@@ -102,6 +173,30 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
                         </div>
 
                         <div className="flex gap-2 items-center flex-wrap map-print">
+                            {!isViewingOtherTrip && onSelectSection && orderedSections.length > 1 && (
+                                <div className="flex items-center gap-1" style={{ marginRight: '2px' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => prevSection && onSelectSection(prevSection)}
+                                        disabled={!prevSection}
+                                        className="btn btn-outline"
+                                        style={{ padding: '0.4rem 0.55rem', fontSize: '0.8rem', opacity: prevSection ? 1 : 0.45 }}
+                                        title={prevSection ? `Previous: ${prevSection.test_sequence ? `#${prevSection.test_sequence} ` : ''}${prevSection.id}` : 'No previous section'}
+                                    >
+                                        <ChevronLeft size={16} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => nextSection && onSelectSection(nextSection)}
+                                        disabled={!nextSection}
+                                        className="btn btn-outline"
+                                        style={{ padding: '0.4rem 0.55rem', fontSize: '0.8rem', opacity: nextSection ? 1 : 0.45 }}
+                                        title={nextSection ? `Next: ${nextSection.test_sequence ? `#${nextSection.test_sequence} ` : ''}${nextSection.id}` : 'No next section'}
+                                    >
+                                        <ChevronRight size={16} />
+                                    </button>
+                                </div>
+                            )}
                             {/* Badge removed from here for mobile */}
                             {displayedSection.coordinates && (() => {
                                 const mapsUrl = displayedSection.endCoordinates
@@ -210,6 +305,44 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
                                 <span className="font-mono text-sm">{displayedSection.endCoordinates}</span>
                             </div>
                         )}
+                        <div className="flex flex-col gap-1">
+                            <span className="text-xs font-semibold text-muted uppercase tracking-wider">Status</span>
+                            <div className="flex flex-col">
+                                {!isViewingOtherTrip && isAdmin && onChangeStatus ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => onChangeStatus(section, section.status === 'Evaluated' ? 'Pending' : 'Evaluated')}
+                                        title="Click to toggle evaluation status"
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '5px',
+                                            padding: '2px 8px',
+                                            borderRadius: '999px',
+                                            fontSize: '0.82rem',
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                            border: `1px solid ${section.status === 'Evaluated' ? 'rgba(34,197,94,0.4)' : 'rgba(234,179,8,0.45)'}`,
+                                            background: section.status === 'Evaluated' ? 'rgba(34,197,94,0.12)' : 'rgba(234,179,8,0.12)',
+                                            color: section.status === 'Evaluated' ? '#16a34a' : '#ca8a04',
+                                            alignSelf: 'flex-start',
+                                        }}
+                                    >
+                                        {section.status === 'Evaluated' ? <CheckCircle2 size={13} /> : <Circle size={13} />}
+                                        {section.status || 'Not Evaluated'}
+                                    </button>
+                                ) : (
+                                    <span className={`font-medium ${displayedSection.status === 'Evaluated' ? 'text-green-500' : 'text-yellow-500'}`}>
+                                        {displayedSection.status}
+                                    </span>
+                                )}
+                                {displayedSection.status === 'Evaluated' && displayedSection.evaluatedAt && (
+                                    <span className="text-xs text-muted">
+                                        {new Date(displayedSection.evaluatedAt).toLocaleString()}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
                         {otherOccurrences.length > 0 && (
                             <div className="flex flex-col gap-1">
                                 <label htmlFor="section-also-in-select" className="text-xs font-semibold text-muted uppercase tracking-wider">
@@ -221,31 +354,205 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
                                     className="input"
                                     value={selectedOccurrenceProjectId}
                                     onChange={(e) => setSelectedOccurrenceProjectId(e.target.value)}
-                                    style={{ height: 'auto', minHeight: '2rem', padding: '0.25rem 0.5rem', fontSize: '0.875rem', width: 'auto', maxWidth: '260px' }}
+                                    style={{
+                                        height: 'auto',
+                                        minHeight: '1.85rem',
+                                        padding: '0.15rem 0.35rem',
+                                        fontSize: '0.8rem',
+                                        width: 'auto',
+                                        maxWidth: '125px',
+                                        textOverflow: 'ellipsis',
+                                        overflow: 'hidden',
+                                        whiteSpace: 'nowrap',
+                                    }}
                                 >
-                                    <option value={projectId}>{projectName || 'Current Trip'} (Current)</option>
+                                    <option value={projectId}>{projectName || 'Current'}</option>
                                     {otherOccurrences.map(occ => (
                                         <option key={occ.projectId} value={occ.projectId}>
-                                            {occ.projectName} ({occ.section?.status || 'Not Evaluated'})
+                                            {occ.projectName}
                                         </option>
                                     ))}
                                 </select>
                             </div>
                         )}
-                        <div className="flex flex-col gap-1">
-                            <span className="text-xs font-semibold text-muted uppercase tracking-wider">Status</span>
-                            <div className="flex flex-col">
-                                <span className={`font-medium ${displayedSection.status === 'Evaluated' ? 'text-green-500' : 'text-yellow-500'}`}>
-                                    {displayedSection.status}
-                                </span>
-                                {displayedSection.status === 'Evaluated' && displayedSection.evaluatedAt && (
-                                    <span className="text-xs text-muted">
-                                        {new Date(displayedSection.evaluatedAt).toLocaleString()}
-                                    </span>
-                                )}
-                            </div>
-                        </div>
                     </div>
+
+                    {/* Section Tags (only shows tags actually added to this section + typeahead +Tag) */}
+                    {(!isViewingOtherTrip || (Array.isArray(displayedSection.tags) && displayedSection.tags.length > 0)) && (
+                        <div className="w-full flex flex-wrap items-center gap-2 pt-3 border-t border-[hsl(var(--border))]">
+                            <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+                                Tags
+                            </span>
+                            {(isViewingOtherTrip ? (displayedSection.tags || []) : currentSectionTags).map(tag => (
+                                <span
+                                    key={tag}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '5px',
+                                        padding: '2px 8px',
+                                        borderRadius: '999px',
+                                        fontSize: '0.75rem',
+                                        fontWeight: 600,
+                                        border: '1px solid hsl(var(--primary) / 0.4)',
+                                        background: 'hsl(var(--primary) / 0.12)',
+                                        color: 'hsl(var(--primary))',
+                                    }}
+                                >
+                                    {tag}
+                                    {!isViewingOtherTrip && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveTag(tag)}
+                                            disabled={savingEval}
+                                            aria-label={`Remove ${tag}`}
+                                            style={{
+                                                background: 'none',
+                                                border: 'none',
+                                                padding: 0,
+                                                cursor: 'pointer',
+                                                color: 'inherit',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                lineHeight: 1,
+                                            }}
+                                        >
+                                            <X size={12} />
+                                        </button>
+                                    )}
+                                </span>
+                            ))}
+                            {!isViewingOtherTrip && (
+                                <div ref={tagBoxRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                                    {showTagInput ? (
+                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                            <input
+                                                type="text"
+                                                className="input"
+                                                value={customTag}
+                                                onChange={(e) => setCustomTag(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        if (customTag.trim()) {
+                                                            handleAddTag(customTag);
+                                                        } else if (tagSuggestions.length > 0) {
+                                                            handleAddTag(tagSuggestions[0]);
+                                                        }
+                                                    } else if (e.key === 'Escape') {
+                                                        setShowTagInput(false);
+                                                        setCustomTag('');
+                                                    }
+                                                }}
+                                                placeholder="Type tag..."
+                                                aria-label="Add tag"
+                                                style={{ height: '1.75rem', width: '135px', padding: '0 8px', fontSize: '0.78rem' }}
+                                                autoFocus
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => handleAddTag(customTag)}
+                                                disabled={!customTag.trim() || savingEval}
+                                                className="btn btn-primary"
+                                                style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                                            >
+                                                Add
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setShowTagInput(false); setCustomTag(''); }}
+                                                className="btn btn-ghost"
+                                                style={{ padding: '3px 5px', fontSize: '0.72rem' }}
+                                                aria-label="Cancel tag"
+                                            >
+                                                <X size={13} />
+                                            </button>
+
+                                            {(tagSuggestions.length > 0 || customTag.trim()) && (
+                                                <div
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: 'calc(100% + 4px)',
+                                                        left: 0,
+                                                        minWidth: '180px',
+                                                        maxWidth: '240px',
+                                                        backgroundColor: 'hsl(var(--card))',
+                                                        border: '1px solid hsl(var(--border))',
+                                                        borderRadius: 'var(--radius)',
+                                                        boxShadow: '0 8px 20px rgba(0,0,0,0.18)',
+                                                        zIndex: 50,
+                                                        maxHeight: '180px',
+                                                        overflowY: 'auto',
+                                                    }}
+                                                >
+                                                    {tagSuggestions.map(sug => (
+                                                        <button
+                                                            key={sug}
+                                                            type="button"
+                                                            onMouseDown={(e) => e.preventDefault()}
+                                                            onClick={() => handleAddTag(sug)}
+                                                            style={{
+                                                                width: '100%',
+                                                                textAlign: 'left',
+                                                                padding: '6px 10px',
+                                                                border: 'none',
+                                                                borderBottom: '1px solid hsl(var(--border) / 0.4)',
+                                                                background: 'transparent',
+                                                                color: 'hsl(var(--foreground))',
+                                                                fontSize: '0.78rem',
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            {sug}
+                                                        </button>
+                                                    ))}
+                                                    {customTag.trim() && !tagSuggestions.some(s => s.toLowerCase() === customTag.trim().toLowerCase()) && (
+                                                        <button
+                                                            type="button"
+                                                            onMouseDown={(e) => e.preventDefault()}
+                                                            onClick={() => handleAddTag(customTag)}
+                                                            style={{
+                                                                width: '100%',
+                                                                textAlign: 'left',
+                                                                padding: '6px 10px',
+                                                                border: 'none',
+                                                                background: 'hsl(var(--primary) / 0.08)',
+                                                                color: 'hsl(var(--primary))',
+                                                                fontSize: '0.78rem',
+                                                                fontWeight: 600,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            + Create &ldquo;{customTag.trim()}&rdquo;
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowTagInput(true)}
+                                            style={{
+                                                padding: '2px 8px',
+                                                borderRadius: '999px',
+                                                fontSize: '0.74rem',
+                                                border: '1px dashed hsl(var(--border))',
+                                                background: 'transparent',
+                                                color: 'hsl(var(--muted-foreground))',
+                                                cursor: 'pointer',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '3px',
+                                            }}
+                                        >
+                                            <Plus size={12} /> Tag
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
 
                 {/* Weather Panel — between header and activity log */}
@@ -259,6 +566,7 @@ const SectionDetail = ({ section, onUpdate, allTypes, onChangeStatus, onChangeTy
                     <DetailEditor
                         key={displayedSection.docId || `${displayedProjectId}_${displayedSection.id}`}
                         section={displayedSection}
+                        projectId={displayedProjectId}
                         onUpdate={isViewingOtherTrip ? undefined : onUpdate}
                         readOnly={isViewingOtherTrip}
                         currentTripName={projectName}

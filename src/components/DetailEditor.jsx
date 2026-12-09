@@ -2,23 +2,28 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDetails, addDetail, updateDetail, deleteDetail, addSection, subscribeToDetails } from '../db';
 import { getAccurateCurrentPosition } from '../utils/geoUtils';
 import { fetchWeather, formatWeatherString } from '../utils/weatherUtils';
-import { History, Save, Edit3, Camera, Mic, X, Image as LucideImage, Square, Trash2, Check, RotateCcw, RefreshCw, Bold, Italic, Underline, Link, List, ListOrdered, RemoveFormatting, Strikethrough, ExternalLink } from 'lucide-react';
+import { History, Save, Edit3, Camera, Mic, X, Image as LucideImage, Square, Trash2, Check, RotateCcw, RefreshCw, Bold, Italic, Underline, Link, List, ListOrdered, RemoveFormatting, Strikethrough, ExternalLink, Images, AlertTriangle } from 'lucide-react';
 import ImageResizer from './ImageResizer';
 import ImageLightbox from './ImageLightbox';
+import PhotoAnnotatorModal from './PhotoAnnotatorModal';
 import { useUser } from '../context/UserContext';
 import { useNotification } from '../context/NotificationContext';
 import { useVoiceLogger } from '../hooks/useVoiceLogger';
 import { useLocation } from '../context/LocationContext';
 import { saveLocalMedia, getLocalMedia } from '../utils/mediaStore';
+import { sanitizeHtml } from '../utils/sanitizeHtml';
 
-const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
+const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
     const { user } = useUser();
     const { showAlert, showConfirm } = useNotification();
     const [details, setDetails] = useState([]);
     const [isSaving, setIsSaving] = useState(false);
     const [editingId, setEditingId] = useState(null); // ID of detail being edited
     const [selectedImg, setSelectedImg] = useState(null); // For main editor
-    const [lightboxSrc, setLightboxSrc] = useState(null); // For image popup
+    const [annotatingImg, setAnnotatingImg] = useState(null);
+    const [lightboxState, setLightboxState] = useState(null); // { src, initialIndex }
+    const [showGallery, setShowGallery] = useState(false);
+    const [galleryPhotos, setGalleryPhotos] = useState([]);
 
     // Voice Logger Hook
     const {
@@ -102,6 +107,52 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
         if (endOfListRef.current) {
             endOfListRef.current.scrollIntoView({ behavior: 'smooth' });
         }
+    }, [details]);
+
+    // Aggregate all photos across this section's history for the Photo Gallery strip
+    useEffect(() => {
+        let isMounted = true;
+        const objectUrls = [];
+        const extractPhotos = async () => {
+            const photos = [];
+            for (const d of details) {
+                if (!d.content || !d.content.includes('<img')) continue;
+                try {
+                    const doc = new DOMParser().parseFromString(d.content, 'text/html');
+                    const imgs = doc.querySelectorAll('img');
+                    for (const img of imgs) {
+                        const rawSrc = img.getAttribute('src') || '';
+                        const mediaId = img.getAttribute('data-media-id') || (rawSrc.startsWith('local-media://') ? rawSrc.replace('local-media://', '') : '');
+                        let resolvedSrc = rawSrc;
+                        if (mediaId) {
+                            const blob = await getLocalMedia(mediaId);
+                            if (blob) {
+                                const objUrl = URL.createObjectURL(blob);
+                                objectUrls.push(objUrl);
+                                resolvedSrc = objUrl;
+                            } else if (rawSrc.startsWith('local-media://')) {
+                                resolvedSrc = '';
+                            }
+                        }
+                        if (resolvedSrc) {
+                            photos.push({
+                                src: resolvedSrc,
+                                timestamp: d.timestamp,
+                                id: `${d.id}_${photos.length}`,
+                            });
+                        }
+                    }
+                } catch {
+                    // Ignore malformed note HTML
+                }
+            }
+            if (isMounted) setGalleryPhotos(photos);
+        };
+        extractPhotos();
+        return () => {
+            isMounted = false;
+            objectUrls.forEach(u => URL.revokeObjectURL(u));
+        };
     }, [details]);
 
 
@@ -311,6 +362,7 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
 
             const newDetail = {
                 sectionId: section.docId,
+                projectId: section.projectId || projectId || null,
                 content: header + content,
                 timestamp: timestamp.toISOString(),
                 pendingMedia: pendingMedia,
@@ -385,11 +437,60 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
 
     return (
         <div className="flex flex-col gap-6" style={{ height: '100%' }}>
-            <div className="flex justify-between items-center px-2">
+            <div className="flex justify-between items-center px-2 flex-wrap gap-2">
                 <h3 className="text-xl font-bold flex items-center gap-2">
                     <History className="text-[hsl(var(--primary))]" /> Activity & History
                 </h3>
+                {galleryPhotos.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setShowGallery(prev => !prev)}
+                        className="btn btn-outline"
+                        style={{ padding: '0.3rem 0.7rem', fontSize: '0.8rem' }}
+                    >
+                        <Images size={15} /> {showGallery ? 'Hide Photos' : `Photos (${galleryPhotos.length})`}
+                    </button>
+                )}
             </div>
+
+            {showGallery && galleryPhotos.length > 0 && (
+                <div style={{
+                    display: 'flex',
+                    gap: '0.6rem',
+                    overflowX: 'auto',
+                    padding: '0.6rem',
+                    borderRadius: 'var(--radius)',
+                    border: '1px solid hsl(var(--border))',
+                    background: 'hsl(var(--muted) / 0.25)',
+                }}>
+                    {galleryPhotos.map((p, idx) => (
+                        <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setLightboxState({ src: p.src, initialIndex: idx })}
+                            style={{
+                                border: '1px solid hsl(var(--border))',
+                                borderRadius: 'var(--radius)',
+                                padding: 0,
+                                background: 'hsl(var(--card))',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                                overflow: 'hidden',
+                                display: 'flex',
+                                flexDirection: 'column',
+                            }}
+                            title={p.timestamp ? new Date(p.timestamp).toLocaleString() : 'View photo'}
+                        >
+                            <img src={p.src} alt="Section photo" style={{ width: '92px', height: '72px', objectFit: 'cover', display: 'block' }} />
+                            {p.timestamp && (
+                                <span style={{ fontSize: '0.65rem', padding: '2px 4px', color: 'hsl(var(--muted-foreground))' }}>
+                                    {new Date(p.timestamp).toLocaleDateString()}
+                                </span>
+                            )}
+                        </button>
+                    ))}
+                </div>
+            )}
 
             {/* Debug Logs Overlay */}
             {debugLogs.length > 0 && (
@@ -415,11 +516,15 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
                             isEditing={!readOnly && editingId === detail.id}
                             transcribeAudio={transcribeAudio}
                             modelProgress={modelProgress}
+                            showAlert={showAlert}
                             onEditStart={() => !readOnly && setEditingId(detail.id)}
                             onEditCancel={() => setEditingId(null)}
                             onEditSave={(content) => handleUpdate(detail, content)}
                             onDelete={() => handleDelete(detail.id)}
-                            onImageClick={(src) => setLightboxSrc(src)}
+                            onImageClick={(src) => {
+                                const foundIdx = galleryPhotos.findIndex(p => p.src === src);
+                                setLightboxState({ src, initialIndex: foundIdx >= 0 ? foundIdx : 0 });
+                            }}
                         />
                     </div>
                 ))}
@@ -488,7 +593,7 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
                     </div>
                 </div>
             ) : (
-            <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-lg shadow-sm overflow-hidden mt-auto flex flex-col">
+            <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-lg shadow-sm overflow-hidden mt-auto flex flex-col relative">
                 {/* Rich Text Toolbar */}
                 <div className="rich-text-toolbar">
                     <button
@@ -636,6 +741,7 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
                     <ImageResizer
                         image={selectedImg}
                         onDeselect={() => setSelectedImg(null)}
+                        onAnnotate={() => setAnnotatingImg(selectedImg)}
                         onRemove={() => {
                             selectedImg.remove();
                             setSelectedImg(null);
@@ -719,8 +825,30 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
             )}
 
             {/* Image Lightbox Popup */}
-            {lightboxSrc && (
-                <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+            {lightboxState && (
+                <ImageLightbox
+                    src={lightboxState.src}
+                    photos={galleryPhotos}
+                    initialIndex={lightboxState.initialIndex}
+                    onClose={() => setLightboxState(null)}
+                />
+            )}
+
+            {/* Photo Annotator Modal */}
+            {annotatingImg && (
+                <PhotoAnnotatorModal
+                    imageSrc={annotatingImg.src}
+                    onClose={() => setAnnotatingImg(null)}
+                    onSave={async (annotatedBlob) => {
+                        const newMediaId = crypto.randomUUID();
+                        await saveLocalMedia(newMediaId, annotatedBlob, 'image');
+                        const objUrl = URL.createObjectURL(annotatedBlob);
+                        annotatingImg.src = objUrl;
+                        annotatingImg.setAttribute('data-media-id', newMediaId);
+                        setAnnotatingImg(null);
+                        setSelectedImg(null);
+                    }}
+                />
             )}
         </div>
     );
@@ -729,7 +857,7 @@ const DetailEditor = ({ section, onUpdate, readOnly = false, currentTripName = '
 import React from 'react';
 
 // Subcomponent for individual history items to handle edit state
-const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcribeAudio, modelProgress, onEditStart, onEditCancel, onEditSave, onDelete, onImageClick }) => {
+const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcribeAudio, modelProgress, showAlert, onEditStart, onEditCancel, onEditSave, onDelete, onImageClick }) => {
     const itemRef = useRef(null);
     const [selectedImg, setSelectedImg] = useState(null);
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -881,6 +1009,23 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
                     {(detail.id.toString().startsWith('temp-') || detail.status === 'sending') && (
                         <span className="text-[10px] bg-yellow-100 text-yellow-700 px-1 rounded flex items-center gap-1">
                             Sending...
+                        </span>
+                    )}
+                    {detail.mediaSyncError && (
+                        <span
+                            title={detail.mediaSyncError}
+                            style={{
+                                fontSize: '0.68rem',
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(239, 68, 68, 0.14)',
+                                color: '#dc2626',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                            }}
+                        >
+                            <AlertTriangle size={11} /> Local only (&gt;1MB)
                         </span>
                     )}
                 </div>
@@ -1076,7 +1221,7 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
             ) : (
                 <div
                     className="ql-editor prose prose-sm max-w-none dark:prose-invert"
-                    dangerouslySetInnerHTML={{ __html: hydratedContent.replace('Start Coords:', 'Coords:') }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(hydratedContent).replace('Start Coords:', 'Coords:') }}
                     onClick={(e) => {
                         // Only handle image taps; do not interfere with text selection on Android
                         if (e.target.tagName === 'IMG') {
@@ -1104,6 +1249,7 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
     return prevProps.detail.id === nextProps.detail.id &&
            prevProps.detail.content === nextProps.detail.content &&
            prevProps.detail.status === nextProps.detail.status &&
+           prevProps.detail.mediaSyncError === nextProps.detail.mediaSyncError &&
            prevProps.readOnly === nextProps.readOnly &&
            prevProps.isEditing === nextProps.isEditing &&
            prevProps.modelProgress === nextProps.modelProgress;

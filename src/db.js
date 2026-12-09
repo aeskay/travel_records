@@ -1,4 +1,5 @@
 import { db } from './firebase';
+import { getLocalMedia } from './utils/mediaStore';
 import {
     collection,
     getDocs,
@@ -109,24 +110,32 @@ export const manageProjectUsers = async (projectId, action, payload, username) =
     });
 };
 
-export const deleteProject = async (projectId, username) => {
-    // Ideally we should delete all sections associated with this project too
-    // But since we don't have a backend function, we'd have to allow orphan sections or client-side batch delete.
-    // implementing client-side batch delete for safety.
+const commitDeletesInChunks = async (refs) => {
+    for (let i = 0; i < refs.length; i += 400) {
+        const batch = writeBatch(db);
+        refs.slice(i, i + 400).forEach(ref => batch.delete(ref));
+        await batch.commit();
+    }
+};
 
-    // 1. Delete details for this project? (Hard to query details by project directly without join, but sections have projectId)
-    // For now, let's just delete the project doc. Sections will become orphaned (projectId points to nothing).
-    // Or we can query sections and delete them.
+export const deleteProject = async (projectId) => {
+    if (!projectId) return;
 
-    const sectionsQ = query(sectionsRef, where('projectId', '==', projectId));
-    const sectionsSnap = await getDocs(sectionsQ);
+    const [sectionsSnap, detailsSnap, notesSnap] = await Promise.all([
+        getDocs(query(sectionsRef, where('projectId', '==', projectId))),
+        getDocs(query(detailsRef, where('projectId', '==', projectId))),
+        getDocs(query(privateNotesRef, where('projectId', '==', projectId)))
+    ]);
 
-    const batch = writeBatch(db);
-    sectionsSnap.docs.forEach(doc => {
-        batch.delete(doc.ref);
-    });
-    batch.delete(doc(projectsRef, projectId));
-    await batch.commit();
+    const refs = [
+        ...sectionsSnap.docs.map(d => d.ref),
+        ...detailsSnap.docs.map(d => d.ref),
+        ...notesSnap.docs.map(d => d.ref),
+        doc(collection(db, 'user_plans'), `PLAN_${projectId}`),
+        doc(projectsRef, projectId)
+    ];
+
+    await commitDeletesInChunks(refs);
 };
 
 export const getSections = async (username, projectId) => {
@@ -341,8 +350,36 @@ export const deleteDetail = async (id, username) => {
     await deleteDoc(doc(detailsRef, id));
 };
 
-export const deleteSection = async (sectionDocId, username) => {
-    await deleteDoc(doc(sectionsRef, sectionDocId));
+export const deleteSection = async (sectionDocId, _username, projectId = null) => {
+    if (!sectionDocId) return;
+    const refs = [doc(sectionsRef, sectionDocId)];
+
+    const detailsSnap = await getDocs(query(detailsRef, where('sectionId', '==', sectionDocId)));
+    detailsSnap.docs.forEach(d => refs.push(d.ref));
+
+    let pid = projectId;
+    let shortId = null;
+    if (!pid || !sectionDocId.startsWith(`${pid}_`)) {
+        const secSnap = await getDoc(doc(sectionsRef, sectionDocId));
+        if (secSnap.exists()) {
+            const data = secSnap.data();
+            pid = pid || data.projectId;
+            shortId = getShortId({ ...data, docId: sectionDocId }, pid);
+        }
+    } else {
+        shortId = sectionDocId.substring(pid.length + 1);
+    }
+
+    if (pid && shortId) {
+        const notesSnap = await getDocs(query(
+            privateNotesRef,
+            where('projectId', '==', pid),
+            where('sectionId', '==', shortId)
+        ));
+        notesSnap.docs.forEach(d => refs.push(d.ref));
+    }
+
+    await commitDeletesInChunks(refs);
 };
 
 export const clearSections = async (username) => {
@@ -761,5 +798,58 @@ export const getAllSectionsCatalog = async (currentProjectId = null) => {
         console.error('Error building sections catalog:', error);
         return [];
     }
+};
+
+export const subscribeToPendingMediaCount = (callback) => {
+    const q = query(detailsRef, where('hasPendingMedia', '==', true));
+    return onSnapshot(q, async (snapshot) => {
+        let localCount = 0;
+        let remoteCount = 0;
+        for (const d of snapshot.docs) {
+            const data = d.data();
+            if (!Array.isArray(data.pendingMedia) || data.pendingMedia.length === 0 || data.mediaSyncError) {
+                continue;
+            }
+            for (const mediaId of data.pendingMedia) {
+                try {
+                    const blob = await getLocalMedia(mediaId);
+                    if (blob) localCount++;
+                    else remoteCount++;
+                } catch {
+                    remoteCount++;
+                }
+            }
+        }
+        callback({ localCount, remoteCount });
+    }, (error) => {
+        console.error('Error subscribing to pending media count:', error);
+        callback({ localCount: 0, remoteCount: 0 });
+    });
+};
+
+export const prefetchTripOffline = async (projectId, knownSections = null) => {
+    if (!projectId) return { sectionsCount: 0, detailsCount: 0 };
+    const sections = knownSections && knownSections.length > 0
+        ? knownSections
+        : await getSections(null, projectId);
+
+    const [, notesSnap, projectDetailsSnap] = await Promise.all([
+        getSharedDaysPlan(projectId),
+        getDocs(query(privateNotesRef, where('projectId', '==', projectId))),
+        getDocs(query(detailsRef, where('projectId', '==', projectId))),
+    ]);
+
+    const seenDetailIds = new Set(projectDetailsSnap.docs.map(d => d.id));
+    // Also fetch per-section details so legacy notes missing projectId are cached offline too
+    await Promise.all(sections.map(async (sec) => {
+        const snap = await getDocs(query(detailsRef, where('sectionId', '==', sec.docId)));
+        snap.docs.forEach(d => seenDetailIds.add(d.id));
+    }));
+
+    return {
+        sectionsCount: sections.length,
+        detailsCount: seenDetailIds.size,
+        notesCount: notesSnap.size,
+    };
 };
 

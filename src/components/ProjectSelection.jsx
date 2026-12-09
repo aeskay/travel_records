@@ -548,7 +548,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                         {activeTab !== 'settings' && (
                             <div className="header-search-actions">
                                 <GlobalSearch
-                                    projects={projects}
+                                    projects={accessibleProjects}
                                     onNavigate={(project, section) => {
                                         onSelectProject(project);
                                         if (section && onNavigateToSection) onNavigateToSection(section);

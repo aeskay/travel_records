@@ -11,7 +11,8 @@ import TripMapView from './components/TripMapView';
 import DashboardView from './components/DashboardView';
 import ProjectSelection from './components/ProjectSelection';
 import TransferSectionModal from './components/TransferSectionModal';
-import { getSections, addSections, addSection, renameOrUpdateSection, deleteSection, getProject, cloneSectionToProject, moveSectionToProject } from './db';
+import SyncStatusButton from './components/SyncStatusButton';
+import { getSections, addSections, addSection, renameOrUpdateSection, deleteSection, getProject, cloneSectionToProject, moveSectionToProject, subscribeToPendingMediaCount, prefetchTripOffline } from './db';
 import { parseCSV } from './utils/csvImporter';
 import { UserProvider, useUser } from './context/UserContext';
 import { NotificationProvider, useNotification } from './context/NotificationContext';
@@ -22,7 +23,7 @@ import './styles/App.css';
 
 function AppContent() {
   const { user, loading } = useUser();
-  useMediaSync(); // Start background sync for offline media
+  const { triggerSync, isSyncing: isSyncingMedia } = useMediaSync(); // Start background sync for offline media
   const { showToast } = useNotification();
   const [sections, setSections] = useState([]);
   const [selectedSection, setSelectedSection] = useState(null);
@@ -38,6 +39,8 @@ function AppContent() {
   const isExitingRef = useRef(false);
   const [pendingSection, setPendingSection] = useState(null);
   const activeProjectIdRef = useRef(null);
+  const [pendingMedia, setPendingMedia] = useState({ localCount: 0, remoteCount: 0 });
+  const [isCachingOffline, setIsCachingOffline] = useState(false);
   
   // Transfer modal state
   const [transferMode, setTransferMode] = useState(null); // 'clone' or 'move'
@@ -152,6 +155,29 @@ function AppContent() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!user) return;
+    const unsubscribe = subscribeToPendingMediaCount(setPendingMedia);
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleTriggerSync = useCallback(async () => {
+    if (!navigator.onLine) {
+      showToast('You are offline — media will sync automatically when connected.');
+      return;
+    }
+    const res = await triggerSync();
+    if (res.uploaded > 0) {
+      showToast(`Synced ${res.uploaded} media item(s)`);
+    } else if (res.tooLarge > 0) {
+      showToast('Some media exceeds the 1 MB Firestore note limit and stays on this device');
+    } else if (pendingMedia.remoteCount > 0) {
+      showToast(`0 on this device (${pendingMedia.remoteCount} waiting on another device)`);
+    } else {
+      showToast('All local media is synced');
+    }
+  }, [triggerSync, pendingMedia.remoteCount, showToast]);
+
   const loadSections = useCallback(async () => {
     if (!user || !currentProject) return;
     const targetProjectId = currentProject.id;
@@ -225,6 +251,29 @@ function AppContent() {
 
   const allTypes = useMemo(() => [...new Set(sections.map(s => s.type).filter(Boolean))], [sections]);
 
+  const orderedSections = useMemo(() => {
+    return [...sections].sort((a, b) => {
+      const seqA = a.test_sequence && String(a.test_sequence).trim() !== '' ? Number(a.test_sequence) : Infinity;
+      const seqB = b.test_sequence && String(b.test_sequence).trim() !== '' ? Number(b.test_sequence) : Infinity;
+      if (seqA !== seqB) return seqA - seqB;
+      return (a.id || '').localeCompare(b.id || '');
+    });
+  }, [sections]);
+
+  const handlePrepareOffline = useCallback(async () => {
+    if (!currentProject?.id || isCachingOffline) return;
+    setIsCachingOffline(true);
+    try {
+      const res = await prefetchTripOffline(currentProject.id, sections);
+      showToast(`Cached ${res.sectionsCount} sections and ${res.detailsCount} notes for offline use`);
+    } catch (err) {
+      console.error('Offline prefetch failed:', err);
+      showToast('Failed to cache trip for offline use');
+    } finally {
+      setIsCachingOffline(false);
+    }
+  }, [currentProject?.id, isCachingOffline, sections, showToast]);
+
   // Admin Check
   const isGlobalAdmin = user?.email === 'samuel.alalade@ttu.edu';
   const isAdmin = useMemo(() => {
@@ -265,7 +314,7 @@ function AppContent() {
       showAlert("Only administrators can delete sections.");
       return;
     }
-    await deleteSection(section.docId, user.username);
+    await deleteSection(section.docId, user.username, currentProject?.id);
     if (selectedSection?.docId === section.docId) setSelectedSection(null);
     loadSections();
   };
@@ -384,11 +433,16 @@ function AppContent() {
         isAdmin={isAdmin}
         projectName={currentProject.name}
         onSwitchProject={() => selectProject(null)}
+        pendingMedia={pendingMedia}
+        onTriggerSync={handleTriggerSync}
+        isSyncingMedia={isSyncingMedia}
+        onPrepareOffline={handlePrepareOffline}
+        isCachingOffline={isCachingOffline}
       />
 
       <main className="main-content">
         <div className="mobile-header">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" style={{ minWidth: 0, flex: 1 }}>
             <button
               className="btn-icon"
               onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -397,29 +451,26 @@ function AppContent() {
             </button>
             <span
               className="font-bold text-lg cursor-pointer flex items-center gap-2"
+              style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}
               onClick={() => {
                 setSelectedSection(null);
                 setCurrentView('dashboard');
               }}
             >
-              <img src="/ttu-logo.svg" style={{ width: '24px', height: '24px' }} alt="TTU Logo" />
-              TechMRT Trip Records
+              <img src="/ttu-logo.svg" style={{ width: '24px', height: '24px', flexShrink: 0 }} alt="TTU Logo" />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>TechMRT Trip Records</span>
             </span>
           </div>
 
-          {/* Mobile Online Indicator */}
-          <div style={{ background: 'hsl(var(--card))', padding: '2px 6px', borderRadius: '12px', border: '1px solid hsl(var(--border))', fontSize: '0.65rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            {isOnline ? (
-              <>
-                <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e' }} />
-                <span style={{ color: '#22c55e' }}>Online</span>
-              </>
-            ) : (
-              <>
-                <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#ef4444' }} />
-                <span style={{ color: '#ef4444' }}>Offline</span>
-              </>
-            )}
+          {/* Mobile Online & Sync Status Icon (OneDrive-style) */}
+          <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+            <SyncStatusButton
+              isOnline={isOnline}
+              isSyncing={isSyncingMedia}
+              localPendingCount={pendingMedia.localCount}
+              remotePendingCount={pendingMedia.remoteCount}
+              onSync={handleTriggerSync}
+            />
           </div>
         </div>
 
@@ -465,6 +516,8 @@ function AppContent() {
                 isAdmin={isAdmin}
                 projectId={currentProject.id}
                 projectName={currentProject.name}
+                orderedSections={orderedSections}
+                onSelectSection={(s) => setSelectedSection(s)}
                 onOpenOtherProjectSection={(otherProject, otherSection) => {
                   selectProject(otherProject, otherSection);
                 }}
@@ -473,6 +526,9 @@ function AppContent() {
               <DashboardView
                 sections={sections}
                 counts={counts}
+                projectId={currentProject.id}
+                onPrepareOffline={handlePrepareOffline}
+                isCachingOffline={isCachingOffline}
                 onSelectSection={(s) => {
                   setSelectedSection(s);
                 }}
