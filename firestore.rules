@@ -201,10 +201,29 @@ service cloud.firestore {
     // ===============================================================
 
     match /projects/{projectId} {
-      allow read: if isAuthenticated() && (
+      allow get: if isAuthenticated() && (
         isGlobalAdmin() ||
         request.auth.uid == resource.data.ownerUid ||
-        (hasVerifiedEmail() && resource.data.memberEmails is list && userEmailLower() in resource.data.memberEmails)
+        (
+          hasVerifiedEmail() &&
+          resource.data.memberEmails is list &&
+          (
+            request.auth.token.email in resource.data.memberEmails ||
+            userEmailLower() in resource.data.memberEmails
+          )
+        )
+      );
+
+      allow list: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        request.auth.uid == resource.data.ownerUid ||
+        (
+          hasVerifiedEmail() &&
+          (
+            request.auth.token.email in resource.data.memberEmails ||
+            userEmailLower() in resource.data.memberEmails
+          )
+        )
       );
 
       allow create: if isAuthenticated() && isValidProject(request.resource.data) && (
