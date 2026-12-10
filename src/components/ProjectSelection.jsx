@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { getProjects, createProject, deleteProject, updateProject, duplicateProject, getSectionCountsForProject } from '../db';
+import { getProjects, createProject, deleteProject, updateProject, duplicateProject, getSectionCountsForProject, canUserAccessProject } from '../db';
 import { useUser } from '../context/UserContext';
 import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, Calendar, X, Check, Wrench, User, Mail, Moon, Sun, Sunset, LogOut, Copy, CheckCheck, Activity, RotateCcw, Filter, ArrowUpDown, Search, Clock, ChevronDown } from 'lucide-react';
 import { useNotification } from '../context/NotificationContext';
@@ -93,12 +93,13 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
     const fetchProjects = async () => {
         try {
             setLoading(true);
+            setError(null);
             const data = await getProjects(user.username);
             setProjects(data || []);
             fetchSectionCounts(data || []); // Load counts in background
         } catch (err) {
             console.error("Error loading trips:", err);
-            setError("Failed to load trips.");
+            setError(err?.message || "Failed to load trips.");
         } finally {
             setLoading(false);
         }
@@ -212,6 +213,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
         const isGlobalAdmin = user.email?.toLowerCase() === 'samuel.alalade@ttu.edu';
         return projects.filter(p =>
             isGlobalAdmin ||
+            canUserAccessProject(p, user) ||
             isCreatedByCurrentUser(p) ||
             (p.users && p.users.some(u => u.email?.toLowerCase() === user.email?.toLowerCase())) ||
             (!p.users && !p.createdBy)
@@ -428,13 +430,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
     };
 
     // calculate if user has ANY assigned trips (ignoring search)
-    const hasAssignedTrips = projects.some(p => {
-        const isGlobalAdmin = user.email === 'samuel.alalade@ttu.edu';
-        return isGlobalAdmin ||
-            p.createdBy === user.username ||
-            (p.users && p.users.some(u => u.email === user.email)) ||
-            (!p.users && !p.createdBy);
-    });
+    const hasAssignedTrips = accessibleProjects.length > 0;
 
     // Theme state
     // 'dark' (default), 'light', 'medium'
@@ -990,7 +986,23 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                             })}
 
                             {/* Empty States */}
-                            {!hasAssignedTrips && (
+                            {!hasAssignedTrips && error && (
+                                <div className="col-span-full flex flex-col items-center justify-center p-12 text-center border-2 border-dashed border-red-400/50 rounded-lg bg-red-500/5">
+                                    <h3 className="text-xl font-bold mb-2 text-red-500">Unable to load trips</h3>
+                                    <p className="text-[hsl(var(--muted-foreground))] max-w-md mx-auto mb-4" style={{ textAlign: "center" }}>
+                                        {error}
+                                    </p>
+                                    <button
+                                        onClick={() => window.location.reload()}
+                                        className="filter-reset-btn"
+                                        style={{ padding: '8px 16px', fontSize: '13px' }}
+                                    >
+                                        <RotateCcw size={14} /> Refresh App
+                                    </button>
+                                </div>
+                            )}
+
+                            {!hasAssignedTrips && !error && (
                                 <div className="col-span-full flex flex-col items-center justify-center p-12 text-center border-2 border-dashed border-[hsl(var(--border))] rounded-lg bg-[hsl(var(--card)/0.5)]">
                                     <Mail size={48} className="text-[hsl(var(--muted-foreground))] mb-4" />
                                     <h3 className="text-xl font-bold mb-2" style={{ marginTop: "10px" }}>Welcome to Trip Planner!</h3>
