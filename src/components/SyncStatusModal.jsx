@@ -3,7 +3,7 @@ import { X, RefreshCw, Trash2, CloudCheck, CloudUpload, CloudOff, User, AlertTri
 import { getPendingMediaDetails, clearPendingMediaFlag } from '../db';
 import { useNotification } from '../context/NotificationContext';
 
-const SyncStatusModal = ({ isOnline, isSyncing, onSyncNow, onClose }) => {
+const SyncStatusModal = ({ projectId = null, isOnline, isSyncing, onSyncNow, onClose }) => {
     const { showConfirm, showToast } = useNotification();
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -11,14 +11,14 @@ const SyncStatusModal = ({ isOnline, isSyncing, onSyncNow, onClose }) => {
     const loadItems = useCallback(async () => {
         setLoading(true);
         try {
-            const list = await getPendingMediaDetails();
+            const list = await getPendingMediaDetails(projectId);
             setItems(list);
         } catch (err) {
             console.error('Failed to load pending media details:', err);
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [projectId]);
 
     useEffect(() => {
         loadItems();

@@ -1,8 +1,8 @@
 import { useState, useRef } from 'react';
 import { useUser } from '../context/UserContext';
 import { useNotification } from '../context/NotificationContext';
-import { getAllData, restoreData, manageProjectUsers, getProjectData, restoreProjectData } from '../db';
-import { Moon, Sun, Sunset, Download, Upload, LogOut, User, Edit2, Save, Trash2, X, Plus, Wrench, Loader } from 'lucide-react';
+import { manageProjectUsers, getProjectData, restoreProjectData } from '../db';
+import { Moon, Sun, Sunset, Download, Upload, LogOut, User, Edit2, Save, Trash2, X, Plus } from 'lucide-react';
 
 const SettingsView = ({ onClose, isAdmin, currentProject, onProjectUpdate }) => {
     const { user, logout, updateUserProfile, deleteUserAccount } = useUser();

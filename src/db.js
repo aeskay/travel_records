@@ -1,4 +1,4 @@
-import { db } from './firebase';
+import { db, auth } from './firebase';
 import { getLocalMedia } from './utils/mediaStore';
 import {
     collection,
@@ -40,8 +40,91 @@ const getShortId = (section, projectId) => {
     return sid;
 };
 
-export const getProjects = async (username) => {
-    // Projects created by or accessible to user
+export const GLOBAL_ADMIN_EMAIL = 'samuel.alalade@ttu.edu';
+
+const buildProjectMemberLists = (project, extraEmail = null) => {
+    const memberSet = new Set();
+    const adminSet = new Set();
+
+    if (Array.isArray(project?.memberEmails)) {
+        project.memberEmails.forEach(e => {
+            const v = String(e || '').trim().toLowerCase();
+            if (v && v.includes('@')) memberSet.add(v);
+        });
+    }
+    if (Array.isArray(project?.adminEmails)) {
+        project.adminEmails.forEach(e => {
+            const v = String(e || '').trim().toLowerCase();
+            if (v && v.includes('@')) {
+                adminSet.add(v);
+                memberSet.add(v);
+            }
+        });
+    }
+    if (Array.isArray(project?.users)) {
+        project.users.forEach(u => {
+            const v = String(u?.email || '').trim().toLowerCase();
+            if (v && v.includes('@')) {
+                memberSet.add(v);
+                if (u.role === 'admin') adminSet.add(v);
+            }
+        });
+    }
+    const creatorEmail = String(project?.createdByEmail || '').trim().toLowerCase();
+    if (creatorEmail && creatorEmail.includes('@')) {
+        memberSet.add(creatorEmail);
+        adminSet.add(creatorEmail);
+    }
+    const creator = String(project?.createdBy || '').trim().toLowerCase();
+    if (creator && creator.includes('@')) {
+        memberSet.add(creator);
+        adminSet.add(creator);
+    }
+    if (extraEmail && extraEmail.includes('@')) {
+        const norm = extraEmail.trim().toLowerCase();
+        memberSet.add(norm);
+        adminSet.add(norm);
+    }
+
+    return {
+        memberEmails: Array.from(memberSet),
+        adminEmails: Array.from(adminSet),
+    };
+};
+
+export const canUserAccessProject = (project, user) => {
+    if (!project || !user) return false;
+    const email = (user.email || '').trim().toLowerCase();
+    const uname = (user.username || user.displayName || '').trim().toLowerCase();
+    const emailPrefix = email.split('@')[0];
+
+    if (email === GLOBAL_ADMIN_EMAIL) return true;
+    if (user.uid && project.ownerUid && project.ownerUid === user.uid) return true;
+    if (email && Array.isArray(project.memberEmails) && project.memberEmails.includes(email)) return true;
+
+    const creator = (project.createdBy || '').trim().toLowerCase();
+    if (creator && ((uname && creator === uname) || (email && creator === email) || (emailPrefix && creator === emailPrefix))) {
+        return true;
+    }
+    if (email && Array.isArray(project.users) && project.users.some(u => (u.email || '').trim().toLowerCase() === email)) {
+        return true;
+    }
+    if (!project.users && !project.createdBy && !Array.isArray(project.memberEmails)) {
+        return true;
+    }
+    return false;
+};
+
+export const getProjects = async () => {
+    const currentUser = auth.currentUser;
+    const email = (currentUser?.email || '').trim().toLowerCase();
+
+    if (email && email !== GLOBAL_ADMIN_EMAIL) {
+        const q = query(projectsRef, where('memberEmails', 'array-contains', email));
+        const snap = await getDocs(q);
+        return snapToData(snap).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
+
     const q = query(projectsRef, orderBy('createdAt', 'desc'));
     const snap = await getDocs(q);
     return snapToData(snap);
@@ -60,13 +143,21 @@ export const createProject = async (name, username) => {
     const tomorrow = new Date();
     tomorrow.setDate(today.getDate() + 1);
 
+    const currentUser = auth.currentUser;
+    const ownerEmail = (currentUser?.email || (username?.includes('@') ? username : '')).trim().toLowerCase();
+    const ownerUid = currentUser?.uid || null;
+
     const newProject = {
         name,
         createdBy: username,
+        createdByEmail: ownerEmail || null,
+        ownerUid,
+        memberEmails: ownerEmail ? [ownerEmail] : [],
+        adminEmails: ownerEmail ? [ownerEmail] : [],
         createdAt: new Date().toISOString(),
         startDate: today.toISOString().split('T')[0], // YYYY-MM-DD
         endDate: tomorrow.toISOString().split('T')[0], // YYYY-MM-DD
-        users: [{ email: username, role: 'admin' }] // Creator is always admin
+        users: [{ email: ownerEmail || username, role: 'admin' }] // Creator is always admin
     };
     const docRef = await addDoc(projectsRef, newProject);
     return { id: docRef.id, ...newProject };
@@ -86,25 +177,30 @@ export const manageProjectUsers = async (projectId, action, payload, username) =
     if (!projectSnap.exists()) throw new Error("Project not found");
 
     const project = projectSnap.data();
-    let users = project.users || []; // Backwards compatibility
-
-    // Check if requester is admin (simple check here, strict check in UI/Rules)
-    // Note: We trust the UI for now as we don't have backend rules
+    let users = [...(project.users || [])];
+    const targetEmail = (payload?.email || '').trim().toLowerCase();
+    if (!targetEmail) throw new Error("Valid email is required");
 
     if (action === 'add') {
-        // payload: { email, role }
-        if (users.find(u => u.email === payload.email)) throw new Error("User already exists");
-        users.push(payload);
+        if (users.find(u => (u.email || '').trim().toLowerCase() === targetEmail)) throw new Error("User already exists");
+        users.push({ email: targetEmail, role: payload.role || 'viewer' });
     } else if (action === 'remove') {
-        // payload: { email }
-        users = users.filter(u => u.email !== payload.email);
+        users = users.filter(u => (u.email || '').trim().toLowerCase() !== targetEmail);
     } else if (action === 'updateRole') {
-        // payload: { email, role }
-        users = users.map(u => u.email === payload.email ? { ...u, role: payload.role } : u);
+        users = users.map(u => (u.email || '').trim().toLowerCase() === targetEmail ? { ...u, role: payload.role } : u);
     }
+
+    const { memberEmails, adminEmails } = buildProjectMemberLists({
+        ...project,
+        users,
+        memberEmails: [],
+        adminEmails: [],
+    });
 
     await updateDoc(projectRef, {
         users,
+        memberEmails,
+        adminEmails,
         lastModified: new Date().toISOString(),
         lastModifiedBy: username
     });
@@ -402,28 +498,35 @@ export const getAllData = async (username) => {
 
 export const getPrivateNote = async (sectionId, username, projectId) => {
     if (!projectId) return null;
-    // Composite ID including projectId for isolation
-    const noteId = `${projectId}_${sectionId}_${username}`;
-    const docRef = doc(privateNotesRef, noteId);
-    try {
-        const d = await getDoc(docRef);
-        if (d.exists()) {
-            return { id: d.id, ...d.data() };
+    const uid = auth.currentUser?.uid;
+    const candidateIds = [];
+    if (uid) candidateIds.push(`${projectId}_${sectionId}_${uid}`);
+    if (username) candidateIds.push(`${projectId}_${sectionId}_${username}`);
+
+    for (const noteId of candidateIds) {
+        try {
+            const d = await getDoc(doc(privateNotesRef, noteId));
+            if (d.exists()) {
+                return { id: d.id, ...d.data() };
+            }
+        } catch (e) {
+            console.error("Error fetching private note:", e);
         }
-        return null;
-    } catch (e) {
-        console.error("Error fetching private note:", e);
-        return null;
     }
+    return null;
 };
 
 export const savePrivateNote = async (sectionId, username, content, projectId) => {
     if (!projectId) return;
-    const noteId = `${projectId}_${sectionId}_${username}`;
+    const uid = auth.currentUser?.uid;
+    const email = (auth.currentUser?.email || '').trim().toLowerCase() || null;
+    const noteId = uid ? `${projectId}_${sectionId}_${uid}` : `${projectId}_${sectionId}_${username}`;
     await setDoc(doc(privateNotesRef, noteId), {
         sectionId,
         projectId,
         username,
+        ownerUid: uid || null,
+        ownerEmail: email,
         content,
         lastModified: new Date().toISOString()
     });
@@ -699,44 +802,30 @@ export const moveSectionToProject = async (section, targetProjectId, targetType,
 export const getSectionOccurrencesAcrossProjects = async (sectionShortId, currentProjectId) => {
     if (!sectionShortId) return [];
     try {
-        const q = query(sectionsRef, where('id', '==', sectionShortId));
-        const [sectionsSnap, projectsSnap] = await Promise.all([
-            getDocs(q),
-            getDocs(query(projectsRef, orderBy('createdAt', 'desc')))
-        ]);
+        const projects = await getProjects();
+        const otherProjects = projects.filter(p => p.id !== currentProjectId);
 
-        const projectsMap = new Map();
-        projectsSnap.docs.forEach(d => {
-            projectsMap.set(d.id, { id: d.id, ...d.data() });
-        });
+        const matches = await Promise.all(
+            otherProjects.map(async (project) => {
+                try {
+                    const projSections = await getSections(null, project.id);
+                    const found = projSections.find(s => getShortId(s, project.id) === sectionShortId);
+                    if (found) {
+                        return {
+                            projectId: project.id,
+                            projectName: project.name || project.id,
+                            project,
+                            section: { ...found, id: sectionShortId, projectId: project.id },
+                        };
+                    }
+                    return null;
+                } catch {
+                    return null;
+                }
+            })
+        );
 
-        const byProject = new Map();
-        snapToData(sectionsSnap).forEach(s => {
-            const pid = s.projectId;
-            if (!pid || pid === currentProjectId) return;
-            const project = projectsMap.get(pid);
-            if (!project) return;
-            const sid = getShortId(s, pid);
-            if (sid !== sectionShortId) return;
-
-            const existing = byProject.get(pid);
-            if (!existing || new Date(s.lastModified || 0) > new Date(existing.section.lastModified || 0)) {
-                byProject.set(pid, {
-                    projectId: pid,
-                    projectName: project.name || pid,
-                    project,
-                    section: { ...s, id: sid, projectId: pid },
-                });
-            }
-        });
-
-        const results = [];
-        projectsMap.forEach((proj, pid) => {
-            if (byProject.has(pid)) {
-                results.push(byProject.get(pid));
-            }
-        });
-        return results;
+        return matches.filter(Boolean);
     } catch (error) {
         console.error('Error fetching section occurrences across projects:', error);
         return [];
@@ -745,55 +834,44 @@ export const getSectionOccurrencesAcrossProjects = async (sectionShortId, curren
 
 export const getAllSectionsCatalog = async (currentProjectId = null) => {
     try {
-        const [sectionsSnap, projectsSnap] = await Promise.all([
-            getDocs(sectionsRef),
-            getDocs(query(projectsRef, orderBy('createdAt', 'desc')))
-        ]);
-
-        const projectsMap = new Map();
-        projectsSnap.docs.forEach(d => {
-            projectsMap.set(d.id, { id: d.id, ...d.data() });
-        });
-
-        const perProjectSection = new Map();
-        snapToData(sectionsSnap).forEach(s => {
-            const pid = s.projectId;
-            if (!pid || !projectsMap.has(pid)) return;
-            const sid = getShortId(s, pid);
-            if (!sid) return;
-
-            const key = `${pid}__${sid}`;
-            const existing = perProjectSection.get(key);
-            if (!existing || new Date(s.lastModified || 0) > new Date(existing.lastModified || 0)) {
-                perProjectSection.set(key, { ...s, id: sid, projectId: pid });
-            }
-        });
+        const projects = await getProjects();
+        const sectionsByProject = await Promise.all(
+            projects.map(async (proj) => ({
+                project: proj,
+                sections: await getSections(null, proj.id),
+            }))
+        );
 
         const bySectionId = new Map();
-        perProjectSection.forEach(sec => {
-            const proj = projectsMap.get(sec.projectId);
-            let entry = bySectionId.get(sec.id);
-            if (!entry) {
-                entry = {
-                    id: sec.id,
-                    inCurrentTrip: false,
-                    latestSection: sec,
-                    trips: [],
-                };
-                bySectionId.set(sec.id, entry);
-            }
-            if (sec.projectId === currentProjectId) {
-                entry.inCurrentTrip = true;
-            }
-            entry.trips.push({
-                projectId: sec.projectId,
-                projectName: proj?.name || sec.projectId,
-                section: sec,
-                isCurrent: sec.projectId === currentProjectId,
+        sectionsByProject.forEach(({ project, sections }) => {
+            sections.forEach(sec => {
+                const sid = getShortId(sec, project.id);
+                if (!sid) return;
+                const normalized = { ...sec, id: sid, projectId: project.id };
+
+                let entry = bySectionId.get(sid);
+                if (!entry) {
+                    entry = {
+                        id: sid,
+                        inCurrentTrip: false,
+                        latestSection: normalized,
+                        trips: [],
+                    };
+                    bySectionId.set(sid, entry);
+                }
+                if (project.id === currentProjectId) {
+                    entry.inCurrentTrip = true;
+                }
+                entry.trips.push({
+                    projectId: project.id,
+                    projectName: project.name || project.id,
+                    section: normalized,
+                    isCurrent: project.id === currentProjectId,
+                });
+                if (new Date(normalized.lastModified || 0) > new Date(entry.latestSection.lastModified || 0)) {
+                    entry.latestSection = normalized;
+                }
             });
-            if (new Date(sec.lastModified || 0) > new Date(entry.latestSection.lastModified || 0)) {
-                entry.latestSection = sec;
-            }
         });
 
         return Array.from(bySectionId.values()).sort((a, b) => a.id.localeCompare(b.id));
@@ -803,14 +881,24 @@ export const getAllSectionsCatalog = async (currentProjectId = null) => {
     }
 };
 
-export const subscribeToPendingMediaCount = (callback) => {
-    const q = query(detailsRef, where('hasPendingMedia', '==', true));
+export const subscribeToPendingMediaCount = (callback, projectId = null) => {
+    const email = (auth.currentUser?.email || '').trim().toLowerCase();
+    let q;
+    if (projectId) {
+        q = query(detailsRef, where('projectId', '==', projectId));
+    } else if (email === GLOBAL_ADMIN_EMAIL) {
+        q = query(detailsRef, where('hasPendingMedia', '==', true));
+    } else {
+        callback({ localCount: 0, remoteCount: 0 });
+        return () => {};
+    }
+
     return onSnapshot(q, async (snapshot) => {
         let localCount = 0;
         let remoteCount = 0;
         for (const d of snapshot.docs) {
             const data = d.data();
-            if (!Array.isArray(data.pendingMedia) || data.pendingMedia.length === 0 || data.mediaSyncError) {
+            if (!data.hasPendingMedia || !Array.isArray(data.pendingMedia) || data.pendingMedia.length === 0 || data.mediaSyncError) {
                 continue;
             }
             for (const mediaId of data.pendingMedia) {
@@ -836,24 +924,28 @@ const extractAuthorFromHtml = (html) => {
     return match ? match[1].trim() : '';
 };
 
-export const getPendingMediaDetails = async () => {
-    const [detailsSnap, projectsSnap] = await Promise.all([
-        getDocs(query(detailsRef, where('hasPendingMedia', '==', true))),
-        getDocs(query(projectsRef, orderBy('createdAt', 'desc')))
-    ]);
+export const getPendingMediaDetails = async (projectId = null) => {
+    const email = (auth.currentUser?.email || '').trim().toLowerCase();
+    const projects = await getProjects();
+    const projectsMap = new Map(projects.map(p => [p.id, p.name || p.id]));
 
-    const projectsMap = new Map();
-    projectsSnap.docs.forEach(d => {
-        projectsMap.set(d.id, d.data()?.name || d.id);
-    });
+    let detailsSnap;
+    if (projectId) {
+        detailsSnap = await getDocs(query(detailsRef, where('projectId', '==', projectId)));
+    } else if (email === GLOBAL_ADMIN_EMAIL) {
+        detailsSnap = await getDocs(query(detailsRef, where('hasPendingMedia', '==', true)));
+    } else {
+        return [];
+    }
 
     const items = [];
     for (const d of detailsSnap.docs) {
         const data = d.data();
+        if (!data.hasPendingMedia) continue;
         const pendingIds = Array.isArray(data.pendingMedia) ? data.pendingMedia : [];
         if (pendingIds.length === 0 && !data.mediaSyncError) continue;
 
-        let pid = data.projectId || '';
+        let pid = data.projectId || projectId || '';
         const secDocId = data.sectionId || '';
         let shortSectionId = secDocId;
 
@@ -899,6 +991,88 @@ export const getPendingMediaDetails = async () => {
     }
 
     return items.sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+};
+
+export const backfillProjectPermissions = async () => {
+    const currentUser = auth.currentUser;
+    const currentEmail = (currentUser?.email || '').trim().toLowerCase();
+    if (currentEmail !== GLOBAL_ADMIN_EMAIL) {
+        throw new Error('Only the global administrator can run permission backfill.');
+    }
+
+    const [projectsSnap, detailsSnap, plansSnap] = await Promise.all([
+        getDocs(projectsRef),
+        getDocs(detailsRef),
+        getDocs(collection(db, 'user_plans')),
+    ]);
+
+    const projectIds = projectsSnap.docs.map(d => d.id);
+    let projectsUpdated = 0;
+    let detailsUpdated = 0;
+    let plansUpdated = 0;
+
+    let batch = writeBatch(db);
+    let opCount = 0;
+    const flushIfNeeded = async () => {
+        if (opCount >= 400) {
+            await batch.commit();
+            batch = writeBatch(db);
+            opCount = 0;
+        }
+    };
+
+    for (const pDoc of projectsSnap.docs) {
+        const p = pDoc.data();
+        const { memberEmails, adminEmails } = buildProjectMemberLists(p, GLOBAL_ADMIN_EMAIL);
+        const needsUpdate =
+            !Array.isArray(p.memberEmails) ||
+            !Array.isArray(p.adminEmails) ||
+            memberEmails.some(e => !p.memberEmails.includes(e)) ||
+            adminEmails.some(e => !p.adminEmails.includes(e));
+
+        if (needsUpdate) {
+            batch.update(pDoc.ref, {
+                memberEmails,
+                adminEmails,
+                ownerUid: p.ownerUid || currentUser?.uid || null,
+            });
+            projectsUpdated++;
+            opCount++;
+            await flushIfNeeded();
+        }
+    }
+
+    for (const dDoc of detailsSnap.docs) {
+        const d = dDoc.data();
+        if (!d.projectId && typeof d.sectionId === 'string') {
+            const matchedPid = projectIds.find(pid => d.sectionId.startsWith(`${pid}_`));
+            if (matchedPid) {
+                batch.update(dDoc.ref, { projectId: matchedPid });
+                detailsUpdated++;
+                opCount++;
+                await flushIfNeeded();
+            }
+        }
+    }
+
+    for (const plDoc of plansSnap.docs) {
+        const pl = plDoc.data();
+        if (!pl.projectId && plDoc.id.startsWith('PLAN_')) {
+            const derivedPid = plDoc.id.substring(5);
+            if (derivedPid) {
+                batch.update(plDoc.ref, { projectId: derivedPid });
+                plansUpdated++;
+                opCount++;
+                await flushIfNeeded();
+            }
+        }
+    }
+
+    if (opCount > 0) {
+        await batch.commit();
+    }
+
+    return { projectsUpdated, detailsUpdated, plansUpdated };
 };
 
 export const clearPendingMediaFlag = async (detailId) => {

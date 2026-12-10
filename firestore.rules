@@ -1,28 +1,370 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Require users to be logged in to Firebase Auth
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: projects
+    // Document ID: Auto-generated project ID
+    // Fields:
+    //   - name: string (required, 1..200 chars)
+    //   - createdBy: string (optional, <= 200 chars)
+    //   - createdByEmail: string|null (optional, <= 200 chars)
+    //   - ownerUid: string|null (required on create == request.auth.uid, immutable for non-global-admins)
+    //   - memberEmails: list<string> (required, lowercase emails, <= 100 items)
+    //   - adminEmails: list<string> (optional, lowercase emails, <= 50 items)
+    //   - users: list<map> (optional, { email, role }, <= 100 items)
+    //   - createdAt: string (optional, <= 50 chars)
+    //   - startDate: string (optional, <= 50 chars)
+    //   - endDate: string (optional, <= 50 chars)
+    //   - status: string (optional, <= 30 chars)
+    //   - completedAt: string|null (optional, <= 50 chars)
+    //   - lastModified: string (optional, <= 50 chars)
+    //   - lastModifiedBy: string (optional, <= 200 chars)
+    //   - startLocation: map|null (optional)
+    //   - endLocation: map|null (optional)
+    //   - minutesPerStop: number (optional, 0..1440)
+    //
+    // Collection: sections
+    // Document ID: "{projectId}_{shortSectionId}"
+    // Fields:
+    //   - projectId: string (required, 1..128 chars, immutable on update)
+    //   - id: string (optional, <= 200 chars)
+    //   - lastModified: string (optional, <= 50 chars)
+    //   - lastModifiedBy: string (optional, <= 200 chars)
+    //   - (additional dynamic trip/CSV metadata fields)
+    //
+    // Collection: details
+    // Document ID: Auto-generated detail ID
+    // Fields:
+    //   - projectId: string (required, 1..128 chars, immutable on update)
+    //   - sectionId: string (required, 1..256 chars)
+    //   - content: string (optional, <= 960000 chars)
+    //   - createdBy: string|null (optional, <= 200 chars)
+    //   - timestamp: string|null (optional, <= 50 chars)
+    //   - hasPendingMedia: bool (optional)
+    //   - pendingMedia: list (optional, <= 50 items)
+    //   - mediaSyncError: string|null (optional, <= 500 chars)
+    //
+    // Collection: private_notes
+    // Document ID: "{projectId}_{sectionId}_{uid|username}"
+    // Fields:
+    //   - projectId: string (required, 1..128 chars, immutable on update)
+    //   - sectionId: string (required, 1..256 chars)
+    //   - ownerUid: string|null (required on create == request.auth.uid)
+    //   - ownerEmail: string|null (optional, <= 200 chars)
+    //   - username: string (optional, <= 200 chars)
+    //   - content: string (required, <= 200000 chars)
+    //   - lastModified: string (optional, <= 50 chars)
+    //
+    // Collection: user_plans
+    // Document ID: "PLAN_{projectId}"
+    // Fields:
+    //   - projectId: string (required, 1..128 chars, immutable on update)
+    //   - plan: list (required, <= 365 items)
+    //   - lastModified: string (optional, <= 50 chars)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Apply to all collections used by the app
+    function hasVerifiedEmail() {
+      return isAuthenticated() && request.auth.token.email != null;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isGlobalAdmin() {
+      return hasVerifiedEmail() && userEmailLower() == 'samuel.alalade@ttu.edu';
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // Project membership & admin checks via parent project document
+    function isProjectMember(pid) {
+      return isGlobalAdmin() || (
+        pid is string &&
+        pid.size() > 0 &&
+        exists(/databases/$(database)/documents/projects/$(pid)) &&
+        (
+          request.auth.uid == get(/databases/$(database)/documents/projects/$(pid)).data.ownerUid ||
+          (
+            hasVerifiedEmail() &&
+            get(/databases/$(database)/documents/projects/$(pid)).data.memberEmails is list &&
+            userEmailLower() in get(/databases/$(database)/documents/projects/$(pid)).data.memberEmails
+          )
+        )
+      );
+    }
+
+    function isProjectAdmin(pid) {
+      return isGlobalAdmin() || (
+        pid is string &&
+        pid.size() > 0 &&
+        exists(/databases/$(database)/documents/projects/$(pid)) &&
+        (
+          request.auth.uid == get(/databases/$(database)/documents/projects/$(pid)).data.ownerUid ||
+          (
+            hasVerifiedEmail() &&
+            get(/databases/$(database)/documents/projects/$(pid)).data.adminEmails is list &&
+            userEmailLower() in get(/databases/$(database)/documents/projects/$(pid)).data.adminEmails
+          )
+        )
+      );
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['name', 'memberEmails']) &&
+             isValidString(data.name, 1, 200) &&
+             isValidList(data.memberEmails, 100) &&
+             (!('adminEmails' in data) || isValidList(data.adminEmails, 50)) &&
+             (!('users' in data) || isValidList(data.users, 100)) &&
+             isValidOptionalString(data, 'ownerUid', 1, 128) &&
+             isValidOptionalString(data, 'createdBy', 0, 200) &&
+             isValidOptionalString(data, 'createdByEmail', 0, 200) &&
+             isValidOptionalString(data, 'createdAt', 0, 50) &&
+             isValidOptionalString(data, 'startDate', 0, 50) &&
+             isValidOptionalString(data, 'endDate', 0, 50) &&
+             isValidOptionalString(data, 'status', 0, 30) &&
+             isValidOptionalString(data, 'completedAt', 0, 50) &&
+             isValidOptionalString(data, 'lastModified', 0, 50) &&
+             isValidOptionalString(data, 'lastModifiedBy', 0, 200) &&
+             (!('minutesPerStop' in data) || data.minutesPerStop == null || (data.minutesPerStop is number && data.minutesPerStop >= 0 && data.minutesPerStop <= 1440));
+    }
+
+    function isValidSection(data) {
+      return data.keys().hasAll(['projectId']) &&
+             isValidString(data.projectId, 1, 128) &&
+             isValidOptionalString(data, 'id', 1, 200) &&
+             isValidOptionalString(data, 'lastModified', 0, 50) &&
+             isValidOptionalString(data, 'lastModifiedBy', 0, 200);
+    }
+
+    function isValidDetail(data) {
+      return data.keys().hasAll(['projectId', 'sectionId']) &&
+             isValidString(data.projectId, 1, 128) &&
+             isValidString(data.sectionId, 1, 256) &&
+             isValidOptionalString(data, 'content', 0, 960000) &&
+             isValidOptionalString(data, 'createdBy', 0, 200) &&
+             isValidOptionalString(data, 'timestamp', 0, 50) &&
+             (!('hasPendingMedia' in data) || data.hasPendingMedia is bool) &&
+             (!('pendingMedia' in data) || isValidList(data.pendingMedia, 50)) &&
+             isValidOptionalString(data, 'mediaSyncError', 0, 500);
+    }
+
+    function isValidPrivateNote(data) {
+      return data.keys().hasAll(['projectId', 'sectionId', 'content']) &&
+             isValidString(data.projectId, 1, 128) &&
+             isValidString(data.sectionId, 1, 256) &&
+             isValidString(data.content, 0, 200000) &&
+             isValidOptionalString(data, 'ownerUid', 1, 128) &&
+             isValidOptionalString(data, 'ownerEmail', 0, 200) &&
+             isValidOptionalString(data, 'username', 0, 200) &&
+             isValidOptionalString(data, 'lastModified', 0, 50);
+    }
+
+    function isValidUserPlan(data) {
+      return data.keys().hasAll(['projectId', 'plan']) &&
+             isValidString(data.projectId, 1, 128) &&
+             isValidList(data.plan, 365) &&
+             isValidOptionalString(data, 'lastModified', 0, 50);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
     match /projects/{projectId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        request.auth.uid == resource.data.ownerUid ||
+        (hasVerifiedEmail() && resource.data.memberEmails is list && userEmailLower() in resource.data.memberEmails)
+      );
+
+      allow create: if isAuthenticated() && isValidProject(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          request.resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.memberEmails is list &&
+          hasVerifiedEmail() &&
+          userEmailLower() in request.resource.data.memberEmails
+        )
+      );
+
+      allow update: if isAuthenticated() && isValidProject(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          (
+            request.auth.uid == resource.data.ownerUid ||
+            (hasVerifiedEmail() && resource.data.adminEmails is list && userEmailLower() in resource.data.adminEmails)
+          ) &&
+          request.resource.data.ownerUid == resource.data.ownerUid
+        )
+      );
+
+      allow delete: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        request.auth.uid == resource.data.ownerUid ||
+        (hasVerifiedEmail() && resource.data.adminEmails is list && userEmailLower() in resource.data.adminEmails)
+      );
     }
+
     match /sections/{sectionId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        isProjectMember(resource.data.projectId)
+      );
+
+      allow create: if isAuthenticated() && isValidSection(request.resource.data) && (
+        isGlobalAdmin() ||
+        isProjectMember(request.resource.data.projectId)
+      );
+
+      allow update: if isAuthenticated() && isValidSection(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          isProjectMember(resource.data.projectId) &&
+          request.resource.data.projectId == resource.data.projectId
+        )
+      );
+
+      allow delete: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        isProjectAdmin(resource.data.projectId)
+      );
     }
+
     match /details/{detailId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        isProjectMember(resource.data.projectId)
+      );
+
+      allow create: if isAuthenticated() && isValidDetail(request.resource.data) && (
+        isGlobalAdmin() ||
+        isProjectMember(request.resource.data.projectId)
+      );
+
+      allow update: if isAuthenticated() && isValidDetail(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          isProjectMember(resource.data.projectId) &&
+          request.resource.data.projectId == resource.data.projectId
+        )
+      );
+
+      allow delete: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        isProjectMember(resource.data.projectId)
+      );
     }
+
     match /private_notes/{noteId} {
-      allow read, write: if isAuthenticated();
+      allow get: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        resource == null ||
+        (
+          isProjectMember(resource.data.projectId) &&
+          (resource.data.ownerUid == request.auth.uid || resource.data.ownerUid == null)
+        )
+      );
+
+      allow list: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        (
+          resource != null &&
+          isProjectMember(resource.data.projectId) &&
+          (resource.data.ownerUid == request.auth.uid || resource.data.ownerUid == null)
+        )
+      );
+
+      allow create: if isAuthenticated() && isValidPrivateNote(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          isProjectMember(request.resource.data.projectId) &&
+          request.resource.data.ownerUid == request.auth.uid
+        )
+      );
+
+      allow update: if isAuthenticated() && isValidPrivateNote(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          isProjectMember(resource.data.projectId) &&
+          request.resource.data.projectId == resource.data.projectId &&
+          (resource.data.ownerUid == request.auth.uid || resource.data.ownerUid == null) &&
+          (
+            request.resource.data.ownerUid == resource.data.ownerUid ||
+            (resource.data.ownerUid == null && request.resource.data.ownerUid == request.auth.uid)
+          )
+        )
+      );
+
+      allow delete: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        (
+          isProjectMember(resource.data.projectId) &&
+          (resource.data.ownerUid == request.auth.uid || resource.data.ownerUid == null)
+        )
+      );
     }
+
     match /user_plans/{planId} {
-      allow read, write: if isAuthenticated();
+      allow get: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        resource == null ||
+        isProjectMember(resource.data.projectId)
+      );
+
+      allow list: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        isProjectMember(resource.data.projectId)
+      );
+
+      allow create: if isAuthenticated() && isValidUserPlan(request.resource.data) && (
+        isGlobalAdmin() ||
+        isProjectMember(request.resource.data.projectId)
+      );
+
+      allow update: if isAuthenticated() && isValidUserPlan(request.resource.data) && (
+        isGlobalAdmin() ||
+        (
+          isProjectMember(resource.data.projectId) &&
+          request.resource.data.projectId == resource.data.projectId
+        )
+      );
+
+      allow delete: if isAuthenticated() && (
+        isGlobalAdmin() ||
+        isProjectAdmin(resource.data.projectId)
+      );
     }
-    
+
     // Default fallback (deny everything else)
     match /{document=**} {
       allow read, write: if false;

@@ -3,6 +3,7 @@ import { collection, query, where, onSnapshot, getDocs, doc, updateDoc } from 'f
 import { db } from '../firebase';
 import { getLocalMedia } from '../utils/mediaStore';
 import { useUser } from '../context/UserContext';
+import { GLOBAL_ADMIN_EMAIL } from '../db';
 
 const blobToDataUrl = (blob) => {
     return new Promise((resolve, reject) => {
@@ -61,7 +62,7 @@ const compressImageToFit = async (blob, maxBytes) => {
     return dataUrl;
 };
 
-export const useMediaSync = () => {
+export const useMediaSync = (projectId = null) => {
     const { user } = useUser();
     const [isSyncing, setIsSyncing] = useState(false);
     const isProcessingRef = useRef(false);
@@ -170,17 +171,20 @@ export const useMediaSync = () => {
 
     useEffect(() => {
         if (!user) return;
+        const isGlobalAdmin = (user.email || '').trim().toLowerCase() === GLOBAL_ADMIN_EMAIL;
+        if (!projectId && !isGlobalAdmin) return;
 
-        const q = query(
-            collection(db, 'details'),
-            where('hasPendingMedia', '==', true)
-        );
+        const q = projectId
+            ? query(collection(db, 'details'), where('projectId', '==', projectId))
+            : query(collection(db, 'details'), where('hasPendingMedia', '==', true));
 
         let latestDocs = [];
 
         const unsubscribe = onSnapshot(q, async (snapshot) => {
-            latestDocs = snapshot.docs;
-            await processSnapshotDocs(latestDocs);
+            latestDocs = snapshot.docs.filter(d => d.data()?.hasPendingMedia === true);
+            if (latestDocs.length > 0) {
+                await processSnapshotDocs(latestDocs);
+            }
         });
 
         const handleOnline = () => {
@@ -194,17 +198,20 @@ export const useMediaSync = () => {
             unsubscribe();
             window.removeEventListener('online', handleOnline);
         };
-    }, [user, processSnapshotDocs]);
+    }, [user, projectId, processSnapshotDocs]);
 
     const triggerSync = useCallback(async () => {
         if (!user) return { uploaded: 0, skippedRemote: 0, tooLarge: 0 };
-        const q = query(
-            collection(db, 'details'),
-            where('hasPendingMedia', '==', true)
-        );
+        const isGlobalAdmin = (user.email || '').trim().toLowerCase() === GLOBAL_ADMIN_EMAIL;
+        if (!projectId && !isGlobalAdmin) return { uploaded: 0, skippedRemote: 0, tooLarge: 0 };
+
+        const q = projectId
+            ? query(collection(db, 'details'), where('projectId', '==', projectId))
+            : query(collection(db, 'details'), where('hasPendingMedia', '==', true));
         const snap = await getDocs(q);
-        return processSnapshotDocs(snap.docs);
-    }, [user, processSnapshotDocs]);
+        const pendingDocs = snap.docs.filter(d => d.data()?.hasPendingMedia === true);
+        return processSnapshotDocs(pendingDocs);
+    }, [user, projectId, processSnapshotDocs]);
 
     return { triggerSync, isSyncing };
 };

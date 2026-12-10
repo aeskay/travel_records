@@ -24,7 +24,8 @@ import './styles/App.css';
 
 function AppContent() {
   const { user, loading } = useUser();
-  const { triggerSync, isSyncing: isSyncingMedia } = useMediaSync(); // Start background sync for offline media
+  const [currentProject, setCurrentProject] = useState(null);
+  const { triggerSync, isSyncing: isSyncingMedia } = useMediaSync(currentProject?.id || null); // Start background sync for offline media
   const { showToast } = useNotification();
   const [sections, setSections] = useState([]);
   const [selectedSection, setSelectedSection] = useState(null);
@@ -35,7 +36,6 @@ function AppContent() {
   const [editingSection, setEditingSection] = useState(null);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [currentView, setCurrentView] = useState('dashboard');
-  const [currentProject, setCurrentProject] = useState(null);
   const lastBackPressRef = useRef(0);
   const isExitingRef = useRef(false);
   const [pendingSection, setPendingSection] = useState(null);
@@ -159,9 +159,9 @@ function AppContent() {
 
   useEffect(() => {
     if (!user) return;
-    const unsubscribe = subscribeToPendingMediaCount(setPendingMedia);
+    const unsubscribe = subscribeToPendingMediaCount(setPendingMedia, currentProject?.id || null);
     return () => unsubscribe();
-  }, [user]);
+  }, [user, currentProject?.id]);
 
   const handleTriggerSync = useCallback(async () => {
     if (pendingMedia.localCount === 0 && pendingMedia.remoteCount > 0) {
@@ -588,6 +588,7 @@ function AppContent() {
 
       {showSyncModal && (
         <SyncStatusModal
+          projectId={currentProject?.id || null}
           isOnline={isOnline}
           isSyncing={isSyncingMedia}
           onSyncNow={async () => {
