@@ -364,11 +364,11 @@ function AppContent() {
     }
   };
 
-  const handleTransferSubmit = async (targetProjectId, targetType) => {
+  const handleTransferSubmit = async (targetProjectId, targetType, options = {}) => {
     if (!user || !transferSection || !transferMode) return;
     
     if (transferMode === 'clone') {
-      await cloneSectionToProject(transferSection, targetProjectId, targetType, user.username);
+      await cloneSectionToProject(transferSection, targetProjectId, targetType, user.username, options);
       showToast("Section cloned successfully!");
     } else if (transferMode === 'move') {
       await moveSectionToProject(transferSection, targetProjectId, targetType, user.username);

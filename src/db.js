@@ -599,17 +599,18 @@ export const getProjectData = async (projectId) => {
     };
 };
 
-export const restoreProjectData = async (data, targetProjectId, username) => {
+export const restoreProjectData = async (data, targetProjectId, username, options = {}) => {
     if (!targetProjectId) throw new Error("Target Project ID required");
     if (!data || !data.sections) throw new Error("Invalid backup file format");
 
-    console.log(`[Restore] Restoring to project ${targetProjectId}...`);
+    const { includeNotes = true } = options;
+    console.log(`[Restore] Restoring to project ${targetProjectId} (includeNotes=${includeNotes})...`);
     const batch = writeBatch(db);
     let opCount = 0;
 
     const sections = data.sections || [];
-    const details = data.details || [];
-    const notes = data.notes || [];
+    const details = includeNotes ? (data.details || []) : [];
+    const notes = includeNotes ? (data.notes || []) : [];
 
     // 2. Import Sections
     for (const section of sections) {
@@ -618,6 +619,7 @@ export const restoreProjectData = async (data, targetProjectId, username) => {
 
         batch.set(doc(sectionsRef, newDocId), {
             ...section,
+            status: includeNotes ? (section.status || 'Not Evaluated') : 'Not Evaluated',
             projectId: targetProjectId,
             lastModifiedBy: username || 'restore',
             lastModified: new Date().toISOString()
@@ -673,7 +675,7 @@ export const restoreProjectData = async (data, targetProjectId, username) => {
     return { success: true, count: sections.length };
 };
 
-export const duplicateProject = async (sourceProjectId, newName, username) => {
+export const duplicateProject = async (sourceProjectId, newName, username, options = {}) => {
     // 1. Create new project
     const newProject = await createProject(newName, username);
     const targetId = newProject.id;
@@ -683,7 +685,7 @@ export const duplicateProject = async (sourceProjectId, newName, username) => {
     const sourceData = await getProjectData(sourceProjectId);
 
     // 3. Restore to new project
-    await restoreProjectData(sourceData, targetId, username);
+    await restoreProjectData(sourceData, targetId, username, options);
 
     return newProject;
 };
@@ -715,20 +717,25 @@ export const getSectionCountsForProject = async (projectId) => {
     }
 };
 
-export const cloneSectionToProject = async (section, targetProjectId, targetType, username) => {
+export const cloneSectionToProject = async (section, targetProjectId, targetType, username, options = {}) => {
     if (!targetProjectId) throw new Error("Target Project ID required for cloning");
+    const { includeNotes = true } = options;
     const sourceProjectId = section.projectId;
     const realId = section.id;
     const newDocId = `${targetProjectId}_${realId}`;
     
-    // 1. Fetch source details and notes
+    // 1. Fetch source details and notes only if includeNotes is true
     const sourceDocId = `${sourceProjectId}_${realId}`;
-    const detailsQuery = query(detailsRef, where("sectionId", "==", sourceDocId));
-    const detailsSnap = await getDocs(detailsQuery);
-    const details = detailsSnapToData(detailsSnap);
-    
-    const noteId = `${sourceProjectId}_${realId}_${username}`;
-    const noteSnap = await getDoc(doc(privateNotesRef, noteId));
+    let details = [];
+    let noteSnap = null;
+    if (includeNotes) {
+        const detailsQuery = query(detailsRef, where("sectionId", "==", sourceDocId));
+        const detailsSnap = await getDocs(detailsQuery);
+        details = detailsSnapToData(detailsSnap);
+
+        const noteId = `${sourceProjectId}_${realId}_${username}`;
+        noteSnap = await getDoc(doc(privateNotesRef, noteId));
+    }
     
     const batch = writeBatch(db);
     
@@ -736,6 +743,7 @@ export const cloneSectionToProject = async (section, targetProjectId, targetType
     const newSectionData = {
         ...section,
         type: targetType || section.type,
+        status: includeNotes ? (section.status || 'Not Evaluated') : 'Not Evaluated',
         projectId: targetProjectId,
         lastModifiedBy: username,
         lastModified: new Date().toISOString()
@@ -759,7 +767,7 @@ export const cloneSectionToProject = async (section, targetProjectId, targetType
     }
     
     // 4. Clone note if exists
-    if (noteSnap.exists()) {
+    if (noteSnap && noteSnap.exists()) {
         const newNoteId = `${targetProjectId}_${realId}_${username}`;
         batch.set(doc(privateNotesRef, newNoteId), {
             ...noteSnap.data(),

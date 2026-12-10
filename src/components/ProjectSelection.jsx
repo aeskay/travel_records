@@ -8,7 +8,7 @@ import GlobalSearch from './GlobalSearch';
 import './ProjectSelection.css';
 
 const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
-    const { showAlert, showConfirm, showPrompt } = useNotification();
+    const { showAlert, showConfirm } = useNotification();
     const [projects, setProjects] = useState([]);
     const [loading, setLoading] = useState(true);
     const [newProjectName, setNewProjectName] = useState('');
@@ -18,6 +18,8 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
     const [editName, setEditName] = useState('');
     const [editStartDate, setEditStartDate] = useState('');
     const [editEndDate, setEditEndDate] = useState('');
+    const [duplicateModal, setDuplicateModal] = useState(null); // { projectId, projectName, newName, includeNotes }
+    const [isDuplicating, setIsDuplicating] = useState(false);
 
     const formatDate = (dateStr) => {
         if (!dateStr) return '';
@@ -145,21 +147,36 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
 
 
 
-    const handleDuplicate = async (e, projectId, projectName) => {
+    const handleDuplicate = (e, projectId, projectName) => {
         e.stopPropagation();
-        const newName = await showPrompt(`Enter name for copy of "${projectName}":`, `${projectName} (Copy)`);
-        if (!newName) return;
+        setDuplicateModal({
+            projectId,
+            projectName,
+            newName: `${projectName} (Copy)`,
+            includeNotes: true
+        });
+    };
 
-        setLoading(true);
+    const handleConfirmDuplicate = async (e) => {
+        e.preventDefault();
+        if (!duplicateModal || !duplicateModal.newName.trim()) return;
+
+        setIsDuplicating(true);
         try {
-            await duplicateProject(projectId, newName, user.username);
+            await duplicateProject(
+                duplicateModal.projectId,
+                duplicateModal.newName.trim(),
+                user.username,
+                { includeNotes: duplicateModal.includeNotes }
+            );
+            setDuplicateModal(null);
             showAlert("Trip duplicated successfully!");
             await fetchProjects();
         } catch (err) {
             console.error("Error duplicating trip:", err);
             showAlert(`Duplicate failed: ${err.message}`);
         } finally {
-            setLoading(false);
+            setIsDuplicating(false);
         }
     };
 
@@ -1039,6 +1056,80 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                     )}
                 </div>
             </div>
+
+            {/* Duplicate Trip Modal */}
+            {duplicateModal && (
+                <div className="modal-overlay" onClick={() => !isDuplicating && setDuplicateModal(null)}>
+                    <div className="modal-content" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
+                        <div className="modal-header">
+                            <h2>Duplicate Trip</h2>
+                            <button
+                                type="button"
+                                onClick={() => setDuplicateModal(null)}
+                                className="btn-icon"
+                                disabled={isDuplicating}
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="modal-body">
+                            <p style={{ marginBottom: '14px', fontSize: '0.875rem', color: 'hsl(var(--muted-foreground))' }}>
+                                Creating a copy of <strong>{duplicateModal.projectName}</strong>.
+                            </p>
+                            <form onSubmit={handleConfirmDuplicate} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                <div>
+                                    <label className="block text-sm font-medium mb-1">New Trip Name</label>
+                                    <input
+                                        type="text"
+                                        className="input"
+                                        value={duplicateModal.newName}
+                                        onChange={(e) => setDuplicateModal(prev => ({ ...prev, newName: e.target.value }))}
+                                        placeholder="Enter trip name..."
+                                        autoFocus
+                                        required
+                                        disabled={isDuplicating}
+                                    />
+                                </div>
+
+                                <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid hsl(var(--border))', background: 'hsl(var(--muted) / 0.3)' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={duplicateModal.includeNotes}
+                                            onChange={(e) => setDuplicateModal(prev => ({ ...prev, includeNotes: e.target.checked }))}
+                                            disabled={isDuplicating}
+                                        />
+                                        Include notes, photos &amp; audio
+                                    </label>
+                                    {!duplicateModal.includeNotes && (
+                                        <p style={{ margin: '6px 0 0 22px', fontSize: '0.75rem', color: 'hsl(var(--muted-foreground))' }}>
+                                            Only sections will be copied, and all section statuses will reset to Not Evaluated.
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div className="flex justify-end gap-2 mt-2">
+                                    <button
+                                        type="button"
+                                        className="btn btn-ghost"
+                                        onClick={() => setDuplicateModal(null)}
+                                        disabled={isDuplicating}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        className="btn btn-primary"
+                                        disabled={isDuplicating || !duplicateModal.newName.trim()}
+                                    >
+                                        {isDuplicating ? 'Duplicating...' : 'Duplicate Trip'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Mobile Create FAB */}
             {hasAssignedTrips && activeTab !== 'settings' && (

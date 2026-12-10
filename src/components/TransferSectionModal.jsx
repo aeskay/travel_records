@@ -10,6 +10,7 @@ const TransferSectionModal = ({ mode, section, currentProjectId, onClose, onTran
     const [availableTypes, setAvailableTypes] = useState([]);
     const [selectedType, setSelectedType] = useState('');
     const [isNewType, setIsNewType] = useState(false);
+    const [includeNotes, setIncludeNotes] = useState(true);
     const [loading, setLoading] = useState(false);
     const [fetchingProjects, setFetchingProjects] = useState(true);
 
@@ -50,7 +51,7 @@ const TransferSectionModal = ({ mode, section, currentProjectId, onClose, onTran
         
         setLoading(true);
         try {
-            await onTransfer(targetProjectId, selectedType.trim());
+            await onTransfer(targetProjectId, selectedType.trim(), mode === 'clone' ? { includeNotes } : undefined);
         } catch (error) {
             console.error('Transfer failed:', error);
             alert('Failed to transfer section: ' + error.message);
@@ -140,6 +141,24 @@ const TransferSectionModal = ({ mode, section, currentProjectId, onClose, onTran
                                         placeholder="Enter new category name..."
                                         required
                                     />
+                                )}
+                            </div>
+                        )}
+
+                        {mode === 'clone' && (
+                            <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid hsl(var(--border))', background: 'hsl(var(--muted) / 0.3)' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={includeNotes}
+                                        onChange={(e) => setIncludeNotes(e.target.checked)}
+                                    />
+                                    Include notes, photos &amp; audio
+                                </label>
+                                {!includeNotes && (
+                                    <p style={{ margin: '6px 0 0 22px', fontSize: '0.75rem', color: 'hsl(var(--muted-foreground))' }}>
+                                        Only section details will be copied, and status will reset to Not Evaluated.
+                                    </p>
                                 )}
                             </div>
                         )}
