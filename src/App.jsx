@@ -12,6 +12,7 @@ import DashboardView from './components/DashboardView';
 import ProjectSelection from './components/ProjectSelection';
 import TransferSectionModal from './components/TransferSectionModal';
 import SyncStatusButton from './components/SyncStatusButton';
+import SyncStatusModal from './components/SyncStatusModal';
 import { getSections, addSections, addSection, renameOrUpdateSection, deleteSection, getProject, cloneSectionToProject, moveSectionToProject, subscribeToPendingMediaCount, prefetchTripOffline } from './db';
 import { parseCSV } from './utils/csvImporter';
 import { UserProvider, useUser } from './context/UserContext';
@@ -41,6 +42,7 @@ function AppContent() {
   const activeProjectIdRef = useRef(null);
   const [pendingMedia, setPendingMedia] = useState({ localCount: 0, remoteCount: 0 });
   const [isCachingOffline, setIsCachingOffline] = useState(false);
+  const [showSyncModal, setShowSyncModal] = useState(false);
   
   // Transfer modal state
   const [transferMode, setTransferMode] = useState(null); // 'clone' or 'move'
@@ -162,21 +164,27 @@ function AppContent() {
   }, [user]);
 
   const handleTriggerSync = useCallback(async () => {
+    if (pendingMedia.localCount === 0 && pendingMedia.remoteCount > 0) {
+      setShowSyncModal(true);
+      return;
+    }
     if (!navigator.onLine) {
-      showToast('You are offline — media will sync automatically when connected.');
+      if (pendingMedia.localCount > 0 || pendingMedia.remoteCount > 0) {
+        setShowSyncModal(true);
+      } else {
+        showToast('You are offline — media will sync automatically when connected.');
+      }
       return;
     }
     const res = await triggerSync();
     if (res.uploaded > 0) {
       showToast(`Synced ${res.uploaded} media item(s)`);
-    } else if (res.tooLarge > 0) {
-      showToast('Some media exceeds the 1 MB Firestore note limit and stays on this device');
-    } else if (pendingMedia.remoteCount > 0) {
-      showToast(`0 on this device (${pendingMedia.remoteCount} waiting on another device)`);
+    } else if (res.tooLarge > 0 || pendingMedia.remoteCount > 0) {
+      setShowSyncModal(true);
     } else {
-      showToast('All local media is synced');
+      showToast('All media is synced');
     }
-  }, [triggerSync, pendingMedia.remoteCount, showToast]);
+  }, [triggerSync, pendingMedia.localCount, pendingMedia.remoteCount, showToast]);
 
   const loadSections = useCallback(async () => {
     if (!user || !currentProject) return;
@@ -575,6 +583,24 @@ function AppContent() {
           currentProjectId={currentProject.id}
           onClose={() => { setTransferMode(null); setTransferSection(null); }}
           onTransfer={handleTransferSubmit}
+        />
+      )}
+
+      {showSyncModal && (
+        <SyncStatusModal
+          isOnline={isOnline}
+          isSyncing={isSyncingMedia}
+          onSyncNow={async () => {
+            const res = await triggerSync();
+            if (res.uploaded > 0) {
+              showToast(`Synced ${res.uploaded} media item(s)`);
+            } else if (res.tooLarge > 0) {
+              showToast('Some media exceeds the 1 MB Firestore limit and stays on this device');
+            } else {
+              showToast('No local media on this device to upload');
+            }
+          }}
+          onClose={() => setShowSyncModal(false)}
         />
       )}
     </div>

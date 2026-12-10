@@ -338,7 +338,10 @@ export const subscribeToDetails = (sectionDocId, username, callback) => {
 
 export const addDetail = async (detail, username) => {
     // detail.sectionId should be the section's docId (composite)
-    await addDoc(detailsRef, detail);
+    await addDoc(detailsRef, {
+        ...detail,
+        createdBy: detail.createdBy || username || null,
+    });
 };
 
 export const updateDetail = async (detail, username) => {
@@ -824,6 +827,86 @@ export const subscribeToPendingMediaCount = (callback) => {
     }, (error) => {
         console.error('Error subscribing to pending media count:', error);
         callback({ localCount: 0, remoteCount: 0 });
+    });
+};
+
+const extractAuthorFromHtml = (html) => {
+    if (!html || typeof html !== 'string') return '';
+    const match = html.match(/<strong[^>]*>([^<]+)<\/strong>/i);
+    return match ? match[1].trim() : '';
+};
+
+export const getPendingMediaDetails = async () => {
+    const [detailsSnap, projectsSnap] = await Promise.all([
+        getDocs(query(detailsRef, where('hasPendingMedia', '==', true))),
+        getDocs(query(projectsRef, orderBy('createdAt', 'desc')))
+    ]);
+
+    const projectsMap = new Map();
+    projectsSnap.docs.forEach(d => {
+        projectsMap.set(d.id, d.data()?.name || d.id);
+    });
+
+    const items = [];
+    for (const d of detailsSnap.docs) {
+        const data = d.data();
+        const pendingIds = Array.isArray(data.pendingMedia) ? data.pendingMedia : [];
+        if (pendingIds.length === 0 && !data.mediaSyncError) continue;
+
+        let pid = data.projectId || '';
+        const secDocId = data.sectionId || '';
+        let shortSectionId = secDocId;
+
+        if (!pid && secDocId) {
+            for (const projId of projectsMap.keys()) {
+                if (secDocId.startsWith(`${projId}_`)) {
+                    pid = projId;
+                    break;
+                }
+            }
+        }
+        if (pid && secDocId.startsWith(`${pid}_`)) {
+            shortSectionId = secDocId.substring(pid.length + 1);
+        }
+
+        let onThisDeviceCount = 0;
+        let otherDeviceCount = 0;
+        for (const mediaId of pendingIds) {
+            try {
+                const blob = await getLocalMedia(mediaId);
+                if (blob) onThisDeviceCount++;
+                else otherDeviceCount++;
+            } catch {
+                otherDeviceCount++;
+            }
+        }
+
+        const author = data.createdBy || extractAuthorFromHtml(data.content) || 'Unknown';
+
+        items.push({
+            id: d.id,
+            sectionDocId: secDocId,
+            sectionId: shortSectionId || 'Unknown',
+            projectId: pid,
+            projectName: pid ? (projectsMap.get(pid) || pid) : 'Unknown Trip',
+            author,
+            timestamp: data.timestamp || null,
+            pendingCount: pendingIds.length,
+            onThisDeviceCount,
+            otherDeviceCount,
+            mediaSyncError: data.mediaSyncError || null,
+        });
+    }
+
+    return items.sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+};
+
+export const clearPendingMediaFlag = async (detailId) => {
+    if (!detailId) return;
+    await updateDoc(doc(detailsRef, detailId), {
+        pendingMedia: [],
+        hasPendingMedia: false,
+        mediaSyncError: null,
     });
 };
 

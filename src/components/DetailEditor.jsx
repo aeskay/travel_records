@@ -363,6 +363,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
             const newDetail = {
                 sectionId: section.docId,
                 projectId: section.projectId || projectId || null,
+                createdBy: user.username,
                 content: header + content,
                 timestamp: timestamp.toISOString(),
                 pendingMedia: pendingMedia,
