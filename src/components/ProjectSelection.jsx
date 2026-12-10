@@ -1,8 +1,8 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { getProjects, createProject, deleteProject, updateProject, duplicateProject, getSectionCountsForProject, backfillProjectPermissions } from '../db';
+import { getProjects, createProject, deleteProject, updateProject, duplicateProject, getSectionCountsForProject } from '../db';
 import { useUser } from '../context/UserContext';
-import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, Calendar, X, Check, Wrench, User, Mail, Moon, Sun, Sunset, LogOut, Copy, CheckCheck, Activity, RotateCcw, Filter, ArrowUpDown, Search, Clock, ChevronDown, ShieldCheck } from 'lucide-react';
+import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, Calendar, X, Check, Wrench, User, Mail, Moon, Sun, Sunset, LogOut, Copy, CheckCheck, Activity, RotateCcw, Filter, ArrowUpDown, Search, Clock, ChevronDown } from 'lucide-react';
 import { useNotification } from '../context/NotificationContext';
 import GlobalSearch from './GlobalSearch';
 import './ProjectSelection.css';
@@ -206,7 +206,6 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
     };
 
     const [editDisplayName, setEditDisplayName] = useState(user.displayName || '');
-    const [isBackfilling, setIsBackfilling] = useState(false);
 
     // 1. Projects the user has permission to view
     const accessibleProjects = useMemo(() => {
@@ -790,40 +789,6 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                                     </div>
                                 </div>
                             </div>
-
-                            {isAdmin && (
-                                <div className="card">
-                                    <div className="flex justify-between items-center gap-4">
-                                        <div>
-                                            <h3 className="text-lg font-medium flex items-center gap-2">
-                                                <ShieldCheck size={20} className="text-primary" /> Backfill Trip Permissions
-                                            </h3>
-                                            <span className="text-sm text-muted">
-                                                Stamp memberEmails and projectId across all trips, notes, and plans.
-                                            </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            disabled={isBackfilling}
-                                            onClick={async () => {
-                                                setIsBackfilling(true);
-                                                try {
-                                                    const res = await backfillProjectPermissions();
-                                                    showAlert(`Backfill complete: ${res.projectsUpdated} trips, ${res.detailsUpdated} notes, ${res.plansUpdated} plans updated.`);
-                                                } catch (err) {
-                                                    showAlert('Backfill failed: ' + err.message);
-                                                } finally {
-                                                    setIsBackfilling(false);
-                                                }
-                                            }}
-                                            className="btn btn-outline"
-                                            style={{ whiteSpace: 'nowrap' }}
-                                        >
-                                            <ShieldCheck size={16} /> {isBackfilling ? 'Backfilling...' : 'Backfill'}
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
                         </div>
                     )}
 
