@@ -28,6 +28,14 @@ const snapToData = (snap) => snap.docs.map(d => ({ id: d.id, ...d.data(), docId:
 // Helper to snapshot details (ensures true doc ID is never overwritten by corrupted data)
 const detailsSnapToData = (snap) => snap.docs.map(d => ({ ...d.data(), id: d.id, docId: d.id }));
 
+const resolveProjectId = (sectionDocId, projectId = null) => {
+    if (projectId) return projectId;
+    if (typeof sectionDocId === 'string' && sectionDocId.includes('_')) {
+        return sectionDocId.split('_')[0];
+    }
+    return null;
+};
+
 // Helper to extract short ID from a potentially composite ID
 const getShortId = (section, projectId) => {
     let sid = section.id || section.docId || "";
@@ -338,7 +346,11 @@ export const renameOrUpdateSection = async (oldSection, updatedSection, username
     batch.set(doc(sectionsRef, newDocId), newSectionData);
 
     // 2. Re-link all shared details/notes/photos pointing to the old section docId
-    const detailsQ = query(detailsRef, where('sectionId', '==', oldDocId));
+    const detailsQ = query(
+        detailsRef,
+        where('projectId', '==', pid),
+        where('sectionId', '==', oldDocId)
+    );
     const detailsSnap = await getDocs(detailsQ);
     detailsSnap.docs.forEach(d => {
         batch.update(d.ref, {
@@ -406,21 +418,21 @@ export const addSections = async (sections, username, { merge = false, projectId
     if (count > 0) await batch.commit();
 };
 
-export const getDetails = async (sectionDocId, username) => {
-    const q = query(
-        detailsRef,
-        where('sectionId', '==', sectionDocId),
-    );
+export const getDetails = async (sectionDocId, username, projectId = null) => {
+    const pid = resolveProjectId(sectionDocId, projectId);
+    const q = pid
+        ? query(detailsRef, where('projectId', '==', pid), where('sectionId', '==', sectionDocId))
+        : query(detailsRef, where('sectionId', '==', sectionDocId));
     const snap = await getDocs(q);
     const data = detailsSnapToData(snap);
     return data.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
 };
 
-export const subscribeToDetails = (sectionDocId, username, callback) => {
-    const q = query(
-        detailsRef,
-        where('sectionId', '==', sectionDocId)
-    );
+export const subscribeToDetails = (sectionDocId, username, callback, projectId = null) => {
+    const pid = resolveProjectId(sectionDocId, projectId);
+    const q = pid
+        ? query(detailsRef, where('projectId', '==', pid), where('sectionId', '==', sectionDocId))
+        : query(detailsRef, where('sectionId', '==', sectionDocId));
 
     return onSnapshot(q, (snapshot) => {
         const data = detailsSnapToData(snapshot);
@@ -434,8 +446,10 @@ export const subscribeToDetails = (sectionDocId, username, callback) => {
 
 export const addDetail = async (detail, username) => {
     // detail.sectionId should be the section's docId (composite)
+    const pid = resolveProjectId(detail?.sectionId, detail?.projectId);
     await addDoc(detailsRef, {
         ...detail,
+        ...(pid ? { projectId: pid } : {}),
         createdBy: detail.createdBy || username || null,
     });
 };
@@ -453,9 +467,6 @@ export const deleteSection = async (sectionDocId, _username, projectId = null) =
     if (!sectionDocId) return;
     const refs = [doc(sectionsRef, sectionDocId)];
 
-    const detailsSnap = await getDocs(query(detailsRef, where('sectionId', '==', sectionDocId)));
-    detailsSnap.docs.forEach(d => refs.push(d.ref));
-
     let pid = projectId;
     let shortId = null;
     if (!pid || !sectionDocId.startsWith(`${pid}_`)) {
@@ -468,6 +479,13 @@ export const deleteSection = async (sectionDocId, _username, projectId = null) =
     } else {
         shortId = sectionDocId.substring(pid.length + 1);
     }
+    pid = resolveProjectId(sectionDocId, pid);
+
+    const detailsQ = pid
+        ? query(detailsRef, where('projectId', '==', pid), where('sectionId', '==', sectionDocId))
+        : query(detailsRef, where('sectionId', '==', sectionDocId));
+    const detailsSnap = await getDocs(detailsQ);
+    detailsSnap.docs.forEach(d => refs.push(d.ref));
 
     if (pid && shortId) {
         const notesSnap = await getDocs(query(
@@ -729,7 +747,11 @@ export const cloneSectionToProject = async (section, targetProjectId, targetType
     let details = [];
     let noteSnap = null;
     if (includeNotes) {
-        const detailsQuery = query(detailsRef, where("sectionId", "==", sourceDocId));
+        const detailsQuery = query(
+            detailsRef,
+            where("projectId", "==", sourceProjectId),
+            where("sectionId", "==", sourceDocId)
+        );
         const detailsSnap = await getDocs(detailsQuery);
         details = detailsSnapToData(detailsSnap);
 
@@ -795,7 +817,11 @@ export const moveSectionToProject = async (section, targetProjectId, targetType,
     const batch = writeBatch(db);
     batch.delete(doc(sectionsRef, sourceDocId));
     
-    const detailsQuery = query(detailsRef, where("sectionId", "==", sourceDocId));
+    const detailsQuery = query(
+        detailsRef,
+        where("projectId", "==", sourceProjectId),
+        where("sectionId", "==", sourceDocId)
+    );
     const detailsSnap = await getDocs(detailsQuery);
     detailsSnap.forEach(d => {
         batch.delete(d.ref);
@@ -1023,11 +1049,13 @@ export const prefetchTripOffline = async (projectId, knownSections = null) => {
     ]);
 
     const seenDetailIds = new Set(projectDetailsSnap.docs.map(d => d.id));
-    // Also fetch per-section details so legacy notes missing projectId are cached offline too
-    await Promise.all(sections.map(async (sec) => {
-        const snap = await getDocs(query(detailsRef, where('sectionId', '==', sec.docId)));
-        snap.docs.forEach(d => seenDetailIds.add(d.id));
-    }));
+    // Legacy details without projectId can only be queried by global admin under strict rules
+    if ((auth.currentUser?.email || '').trim().toLowerCase() === GLOBAL_ADMIN_EMAIL) {
+        await Promise.all(sections.map(async (sec) => {
+            const snap = await getDocs(query(detailsRef, where('sectionId', '==', sec.docId)));
+            snap.docs.forEach(d => seenDetailIds.add(d.id));
+        }));
+    }
 
     return {
         sectionsCount: sections.length,

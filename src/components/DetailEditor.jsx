@@ -106,7 +106,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
 
         const unsubscribe = subscribeToDetails(section.docId, user.username, (newDetails) => {
             setDetails(newDetails);
-        });
+        }, section.projectId);
 
         return () => unsubscribe();
     }, [section?.docId, user]);
