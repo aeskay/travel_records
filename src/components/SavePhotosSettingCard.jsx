@@ -16,6 +16,7 @@ import {
 const SavePhotosSettingCard = () => {
     const [enabled, setEnabled] = useState(() => getSavePhotosToDownloads());
     const [folderName, setFolderName] = useState(null);
+    const [folderError, setFolderError] = useState('');
     const canPickFolder = supportsCustomPhotoFolder();
 
     useEffect(() => {
@@ -32,17 +33,20 @@ const SavePhotosSettingCard = () => {
     };
 
     const handleChooseFolder = async () => {
+        setFolderError('');
         try {
             const name = await pickPhotoFolder();
             setFolderName(name);
         } catch (err) {
             if (err?.name !== 'AbortError') {
                 console.error('Failed to select folder:', err);
+                setFolderError(err?.message || 'Could not use that folder. Try creating/selecting a subfolder (e.g., inside Pictures or Documents).');
             }
         }
     };
 
     const handleResetFolder = async () => {
+        setFolderError('');
         await clearSavedPhotoFolder();
         setFolderName(null);
     };
@@ -94,7 +98,6 @@ const SavePhotosSettingCard = () => {
 
             {enabled && canPickFolder && (
                 <div
-                    className="flex items-center justify-between gap-2 flex-wrap"
                     style={{
                         marginTop: '12px',
                         paddingTop: '12px',
@@ -102,30 +105,50 @@ const SavePhotosSettingCard = () => {
                         fontSize: '0.85rem',
                     }}
                 >
-                    <span className="text-muted">
-                        Folder: <strong style={{ color: 'hsl(var(--foreground))' }}>{folderName || 'Downloads (default)'}</strong>
-                    </span>
-                    <div className="flex items-center gap-2">
-                        <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={handleChooseFolder}
-                            style={{ padding: '4px 10px', fontSize: '0.8rem' }}
-                        >
-                            <FolderOpen size={14} /> Choose Folder
-                        </button>
-                        {folderName && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-muted">
+                            Folder: <strong style={{ color: 'hsl(var(--foreground))' }}>{folderName || 'Downloads (default)'}</strong>
+                        </span>
+                        <div className="flex items-center gap-2">
                             <button
                                 type="button"
-                                className="btn btn-ghost"
-                                onClick={handleResetFolder}
-                                title="Reset to Downloads"
-                                style={{ padding: '4px 8px', fontSize: '0.8rem' }}
+                                className="btn btn-outline"
+                                onClick={handleChooseFolder}
+                                style={{
+                                    padding: '6px 12px',
+                                    fontSize: '0.8rem',
+                                    color: 'hsl(var(--foreground))',
+                                    borderColor: 'hsl(var(--border))',
+                                    backgroundColor: 'hsl(var(--background))',
+                                    cursor: 'pointer',
+                                }}
                             >
-                                <RotateCcw size={14} />
+                                <FolderOpen size={14} /> Choose Folder
                             </button>
-                        )}
+                            {folderName && (
+                                <button
+                                    type="button"
+                                    className="btn btn-outline"
+                                    onClick={handleResetFolder}
+                                    title="Reset to Downloads"
+                                    style={{
+                                        padding: '6px 8px',
+                                        fontSize: '0.8rem',
+                                        color: 'hsl(var(--foreground))',
+                                        borderColor: 'hsl(var(--border))',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <RotateCcw size={14} />
+                                </button>
+                            )}
+                        </div>
                     </div>
+                    {folderError && (
+                        <p style={{ margin: '8px 0 0', fontSize: '0.75rem', color: '#ef4444' }}>
+                            {folderError}
+                        </p>
+                    )}
                 </div>
             )}
         </div>
