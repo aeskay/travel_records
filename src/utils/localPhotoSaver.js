@@ -368,20 +368,34 @@ export const downloadPhotoBlob = (blob, filename) => {
 
 /**
  * Saves a photo Blob to the user-selected custom folder (if supported & configured),
- * falling back to standard browser Downloads.
+ * falling back to standard browser Downloads (or returning 'needs_permission' when
+ * user activation is required to re-grant folder access).
  *
  * @param {Blob} blob
  * @param {string} filename
- * @returns {Promise<{ savedTo: 'folder'|'downloads', folderName?: string }>}
+ * @param {{ allowDownloadFallback?: boolean, requestPermissionOnPrompt?: boolean }} [options]
+ * @returns {Promise<{ savedTo: 'folder'|'downloads'|'needs_permission', folderName?: string, fallbackReason?: string|null }>}
  */
-export const savePhotoLocally = async (blob, filename) => {
+export const savePhotoLocally = async (blob, filename, options = {}) => {
+    const { allowDownloadFallback = true, requestPermissionOnPrompt = true } = options;
     const saved = await getSavedPhotoFolder();
     let fallbackReason = null;
+
     if (saved?.handle) {
         try {
             let permission = await saved.handle.queryPermission({ mode: 'readwrite' });
             if (permission === 'prompt') {
-                permission = await saved.handle.requestPermission({ mode: 'readwrite' });
+                if (!requestPermissionOnPrompt) {
+                    return { savedTo: 'needs_permission', folderName: saved.name };
+                }
+                try {
+                    permission = await saved.handle.requestPermission({ mode: 'readwrite' });
+                } catch {
+                    if (!allowDownloadFallback) {
+                        return { savedTo: 'needs_permission', folderName: saved.name };
+                    }
+                    fallbackReason = 'Tap to grant folder access';
+                }
             }
             if (permission === 'granted') {
                 const fileHandle = await saved.handle.getFileHandle(filename, { create: true });
@@ -390,12 +404,16 @@ export const savePhotoLocally = async (blob, filename) => {
                 await writable.close();
                 return { savedTo: 'folder', folderName: saved.name };
             }
-            fallbackReason = `Folder permission: ${permission}`;
+            if (permission === 'prompt' && !allowDownloadFallback) {
+                return { savedTo: 'needs_permission', folderName: saved.name };
+            }
+            fallbackReason = fallbackReason || `Folder permission: ${permission}`;
         } catch (err) {
             console.warn('Custom folder save failed, falling back to Downloads:', err);
             fallbackReason = err?.message || err?.name || 'Folder write failed';
         }
     }
+
     downloadPhotoBlob(blob, filename);
     return { savedTo: 'downloads', fallbackReason };
 };

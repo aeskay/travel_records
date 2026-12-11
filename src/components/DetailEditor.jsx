@@ -19,6 +19,7 @@ import {
     sharePhotoFiles,
     createStampedPhotoFile,
     savePhotoLocally,
+    downloadPhotoBlob,
 } from '../utils/localPhotoSaver';
 
 const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
@@ -34,6 +35,8 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
     const [galleryPhotos, setGalleryPhotos] = useState([]);
     const [pendingLocalPhotos, setPendingLocalPhotos] = useState([]);
     const pendingLocalPhotosRef = useRef([]);
+    const [pendingFolderPhotos, setPendingFolderPhotos] = useState([]);
+    const pendingFolderPhotosRef = useRef([]);
 
     // Voice Logger Hook
     const {
@@ -266,6 +269,44 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         setPendingLocalPhotos([]);
     }, []);
 
+    const clearPendingFolderPhotos = useCallback(() => {
+        pendingFolderPhotosRef.current = [];
+        setPendingFolderPhotos([]);
+    }, []);
+
+    const handleSavePendingFolderPhotos = async () => {
+        const items = pendingFolderPhotosRef.current;
+        if (!items || items.length === 0) return;
+
+        let savedFolder = null;
+        let savedToDownloads = 0;
+        for (const item of items) {
+            const res = await savePhotoLocally(item.blob, item.filename, {
+                requestPermissionOnPrompt: true,
+                allowDownloadFallback: true,
+            });
+            if (res.savedTo === 'folder') {
+                savedFolder = res.folderName;
+            } else {
+                savedToDownloads++;
+            }
+        }
+        clearPendingFolderPhotos();
+        if (savedFolder && savedToDownloads === 0) {
+            showToast?.(`Saved ${items.length === 1 ? 'photo' : `${items.length} photos`} to "${savedFolder}"`);
+        } else {
+            showToast?.('Stamped photo saved to Downloads');
+        }
+    };
+
+    const handleDownloadPendingFolderPhotos = () => {
+        const items = pendingFolderPhotosRef.current;
+        if (!items || items.length === 0) return;
+        items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+        clearPendingFolderPhotos();
+        showToast?.('Stamped photo saved to Downloads');
+    };
+
     const saveItemsLocallyWithToast = async (items) => {
         const results = await Promise.all(items.map(item => savePhotoLocally(item.blob, item.filename)));
         const customFolder = results.find(r => r.savedTo === 'folder')?.folderName;
@@ -325,9 +366,18 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                     return next;
                 });
             } else {
-                const res = await savePhotoLocally(blob, filename);
+                const res = await savePhotoLocally(blob, filename, {
+                    allowDownloadFallback: false,
+                    requestPermissionOnPrompt: true,
+                });
                 if (res.savedTo === 'folder') {
                     showToast?.(`Stamped photo saved to "${res.folderName}"`);
+                } else if (res.savedTo === 'needs_permission') {
+                    setPendingFolderPhotos(prev => {
+                        const next = [...prev, { id: mediaId, blob, filename, folderName: res.folderName }];
+                        pendingFolderPhotosRef.current = next;
+                        return next;
+                    });
                 } else if (res.fallbackReason) {
                     showToast?.(`Saved to Downloads (${res.fallbackReason})`);
                 } else {
@@ -868,6 +918,54 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                 )}
 
                 {/* iOS Share Sheet prompt for stamped local camera photos */}
+                {pendingFolderPhotos.length > 0 && (
+                    <div
+                        className="mb-2 flex items-center justify-between gap-2 flex-wrap"
+                        style={{
+                            padding: '8px 12px',
+                            borderRadius: '8px',
+                            border: '1px solid hsl(var(--primary) / 0.35)',
+                            background: 'hsl(var(--primary) / 0.08)',
+                        }}
+                    >
+                        <span className="text-xs font-medium flex items-center gap-2">
+                            <Camera size={14} className="text-primary" />
+                            <span>
+                                {pendingFolderPhotos.length === 1
+                                    ? `Tap to allow & save photo to "${pendingFolderPhotos[0].folderName}"`
+                                    : `Tap to allow & save ${pendingFolderPhotos.length} photos to "${pendingFolderPhotos[0].folderName}"`}
+                            </span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleSavePendingFolderPhotos}
+                                className="btn btn-primary"
+                                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                            >
+                                Save to {pendingFolderPhotos[0].folderName}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleDownloadPendingFolderPhotos}
+                                className="btn btn-outline"
+                                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                            >
+                                <Download size={13} /> Downloads
+                            </button>
+                            <button
+                                type="button"
+                                onClick={clearPendingFolderPhotos}
+                                className="btn btn-ghost"
+                                title="Dismiss"
+                                style={{ padding: '4px 6px' }}
+                            >
+                                <X size={14} />
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 {pendingLocalPhotos.length > 0 && (
                     <div
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-[hsl(var(--border))]"
