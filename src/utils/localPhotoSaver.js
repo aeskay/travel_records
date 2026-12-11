@@ -386,13 +386,13 @@ export const savePhotoLocally = async (blob, filename, options = {}) => {
             let permission = await saved.handle.queryPermission({ mode: 'readwrite' });
             if (permission === 'prompt') {
                 if (!requestPermissionOnPrompt) {
-                    return { savedTo: 'needs_permission', folderName: saved.name };
+                    return { savedTo: 'needs_permission', folderName: saved.name, handle: saved.handle };
                 }
                 try {
                     permission = await saved.handle.requestPermission({ mode: 'readwrite' });
                 } catch {
                     if (!allowDownloadFallback) {
-                        return { savedTo: 'needs_permission', folderName: saved.name };
+                        return { savedTo: 'needs_permission', folderName: saved.name, handle: saved.handle };
                     }
                     fallbackReason = 'Tap to grant folder access';
                 }
@@ -405,7 +405,7 @@ export const savePhotoLocally = async (blob, filename, options = {}) => {
                 return { savedTo: 'folder', folderName: saved.name };
             }
             if (permission === 'prompt' && !allowDownloadFallback) {
-                return { savedTo: 'needs_permission', folderName: saved.name };
+                return { savedTo: 'needs_permission', folderName: saved.name, handle: saved.handle };
             }
             fallbackReason = fallbackReason || `Folder permission: ${permission}`;
         } catch (err) {
@@ -416,4 +416,36 @@ export const savePhotoLocally = async (blob, filename, options = {}) => {
 
     downloadPhotoBlob(blob, filename);
     return { savedTo: 'downloads', fallbackReason };
+};
+
+/**
+ * Requests write permission on a cached directory handle (must be called directly
+ * inside a user click handler) and writes all queued photo blobs into it.
+ *
+ * @param {FileSystemDirectoryHandle} handle
+ * @param {Array<{ blob: Blob, filename: string }>} items
+ * @returns {Promise<{ savedCount: number }>}
+ */
+export const writeBlobsToFolderHandle = async (handle, items) => {
+    if (!handle || !Array.isArray(items) || items.length === 0) {
+        return { savedCount: 0 };
+    }
+    try {
+        const permission = await handle.requestPermission({ mode: 'readwrite' });
+        if (permission !== 'granted') {
+            return { savedCount: 0 };
+        }
+        let savedCount = 0;
+        for (const item of items) {
+            const fileHandle = await handle.getFileHandle(item.filename, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(item.blob);
+            await writable.close();
+            savedCount++;
+        }
+        return { savedCount };
+    } catch (err) {
+        console.warn('writeBlobsToFolderHandle failed:', err);
+        return { savedCount: 0 };
+    }
 };

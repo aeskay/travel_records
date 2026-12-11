@@ -19,6 +19,7 @@ import {
     sharePhotoFiles,
     createStampedPhotoFile,
     savePhotoLocally,
+    writeBlobsToFolderHandle,
     downloadPhotoBlob,
 } from '../utils/localPhotoSaver';
 
@@ -37,6 +38,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
     const pendingLocalPhotosRef = useRef([]);
     const [pendingFolderPhotos, setPendingFolderPhotos] = useState([]);
     const pendingFolderPhotosRef = useRef([]);
+    const [saveToFolderOnAdd, setSaveToFolderOnAdd] = useState(true);
 
     // Voice Logger Hook
     const {
@@ -274,39 +276,6 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         setPendingFolderPhotos([]);
     }, []);
 
-    const handleSavePendingFolderPhotos = async () => {
-        const items = pendingFolderPhotosRef.current;
-        if (!items || items.length === 0) return;
-
-        let savedFolder = null;
-        let savedToDownloads = 0;
-        for (const item of items) {
-            const res = await savePhotoLocally(item.blob, item.filename, {
-                requestPermissionOnPrompt: true,
-                allowDownloadFallback: true,
-            });
-            if (res.savedTo === 'folder') {
-                savedFolder = res.folderName;
-            } else {
-                savedToDownloads++;
-            }
-        }
-        clearPendingFolderPhotos();
-        if (savedFolder && savedToDownloads === 0) {
-            showToast?.(`Saved ${items.length === 1 ? 'photo' : `${items.length} photos`} to "${savedFolder}"`);
-        } else {
-            showToast?.('Stamped photo saved to Downloads');
-        }
-    };
-
-    const handleDownloadPendingFolderPhotos = () => {
-        const items = pendingFolderPhotosRef.current;
-        if (!items || items.length === 0) return;
-        items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
-        clearPendingFolderPhotos();
-        showToast?.('Stamped photo saved to Downloads');
-    };
-
     const saveItemsLocallyWithToast = async (items) => {
         const results = await Promise.all(items.map(item => savePhotoLocally(item.blob, item.filename)));
         const customFolder = results.find(r => r.savedTo === 'folder')?.folderName;
@@ -374,7 +343,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                     showToast?.(`Stamped photo saved to "${res.folderName}"`);
                 } else if (res.savedTo === 'needs_permission') {
                     setPendingFolderPhotos(prev => {
-                        const next = [...prev, { id: mediaId, blob, filename, folderName: res.folderName }];
+                        const next = [...prev, { id: mediaId, blob, filename, folderName: res.folderName, handle: res.handle }];
                         pendingFolderPhotosRef.current = next;
                         return next;
                     });
@@ -434,6 +403,23 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         const hasText = editorRef.current.textContent.trim().length > 0;
         const hasMedia = content.includes('<img') || content.includes('<audio');
         if (!hasText && !hasMedia) return;
+
+        // Save queued custom-folder photos on Add Note so the tap provides user activation
+        const unsavedFolderPhotos = pendingFolderPhotosRef.current;
+        if (unsavedFolderPhotos.length > 0) {
+            if (saveToFolderOnAdd) {
+                const firstHandle = unsavedFolderPhotos[0].handle;
+                const folderName = unsavedFolderPhotos[0].folderName;
+                const result = await writeBlobsToFolderHandle(firstHandle, unsavedFolderPhotos);
+                if (result.savedCount > 0) {
+                    showToast?.(`Saved ${result.savedCount === 1 ? 'photo' : `${result.savedCount} photos`} to "${folderName}"`);
+                } else {
+                    unsavedFolderPhotos.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+                    showToast?.('Saved to Downloads');
+                }
+            }
+            clearPendingFolderPhotos();
+        }
 
         // On iOS, open the Share Sheet synchronously at the tap so Safari preserves user activation
         const unsavedLocalPhotos = pendingLocalPhotosRef.current;
@@ -918,54 +904,6 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                 )}
 
                 {/* iOS Share Sheet prompt for stamped local camera photos */}
-                {pendingFolderPhotos.length > 0 && (
-                    <div
-                        className="mb-2 flex items-center justify-between gap-2 flex-wrap"
-                        style={{
-                            padding: '8px 12px',
-                            borderRadius: '8px',
-                            border: '1px solid hsl(var(--primary) / 0.35)',
-                            background: 'hsl(var(--primary) / 0.08)',
-                        }}
-                    >
-                        <span className="text-xs font-medium flex items-center gap-2">
-                            <Camera size={14} className="text-primary" />
-                            <span>
-                                {pendingFolderPhotos.length === 1
-                                    ? `Tap to allow & save photo to "${pendingFolderPhotos[0].folderName}"`
-                                    : `Tap to allow & save ${pendingFolderPhotos.length} photos to "${pendingFolderPhotos[0].folderName}"`}
-                            </span>
-                        </span>
-                        <div className="flex items-center gap-2">
-                            <button
-                                type="button"
-                                onClick={handleSavePendingFolderPhotos}
-                                className="btn btn-primary"
-                                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                            >
-                                Save to {pendingFolderPhotos[0].folderName}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleDownloadPendingFolderPhotos}
-                                className="btn btn-outline"
-                                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                            >
-                                <Download size={13} /> Downloads
-                            </button>
-                            <button
-                                type="button"
-                                onClick={clearPendingFolderPhotos}
-                                className="btn btn-ghost"
-                                title="Dismiss"
-                                style={{ padding: '4px 6px' }}
-                            >
-                                <X size={14} />
-                            </button>
-                        </div>
-                    </div>
-                )}
-
                 {pendingLocalPhotos.length > 0 && (
                     <div
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-[hsl(var(--border))]"
@@ -1083,6 +1021,20 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                         )}
                     </button>
                 </div>
+                {pendingFolderPhotos.length > 0 && (
+                    <div className="px-3 py-1.5 border-t border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.15)] flex items-center justify-end">
+                        <label className="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+                            <input
+                                type="checkbox"
+                                checked={saveToFolderOnAdd}
+                                onChange={(e) => setSaveToFolderOnAdd(e.target.checked)}
+                            />
+                            <span>
+                                Save {pendingFolderPhotos.length === 1 ? 'photo' : `${pendingFolderPhotos.length} photos`} to {pendingFolderPhotos[0].folderName}
+                            </span>
+                        </label>
+                    </div>
+                )}
             </div>
             )}
 
