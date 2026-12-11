@@ -1,4 +1,5 @@
 import { openDB } from 'idb';
+import piexif from 'piexifjs';
 
 const SAVE_PHOTOS_TO_DOWNLOADS_KEY = 'save-stamped-photos-locally';
 const MAX_CANVAS_PIXELS = 16_000_000; // Safe upper bound for iOS Safari canvas memory (~16 MP)
@@ -222,6 +223,97 @@ const canvasToJpegBlob = (canvas, quality = 0.95) => {
     });
 };
 
+const blobToDataUrl = (blob) => {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error('Failed to read blob'));
+        reader.readAsDataURL(blob);
+    });
+};
+
+const jpegDataUrlToBlob = (dataUrl) => {
+    const base64 = dataUrl.split(',')[1];
+    const binary = atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: 'image/jpeg' });
+};
+
+const formatExifDateTime = (date) => {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
+
+const injectExifMetadata = async (jpegBlob, sourceBlob, position, date) => {
+    try {
+        let exifObj = { '0th': {}, Exif: {}, GPS: {} };
+
+        // Preserve non-orientation camera metadata from original JPEG if available
+        const srcType = (sourceBlob?.type || '').toLowerCase();
+        if (srcType === 'image/jpeg' || srcType === 'image/jpg' || (sourceBlob?.name && /\.jpe?g$/i.test(sourceBlob.name))) {
+            try {
+                const srcDataUrl = await blobToDataUrl(sourceBlob);
+                const loaded = piexif.load(srcDataUrl);
+                exifObj = {
+                    '0th': { ...(loaded['0th'] || {}) },
+                    Exif: { ...(loaded.Exif || {}) },
+                    GPS: { ...(loaded.GPS || {}) },
+                };
+            } catch {
+                // Source image had no readable EXIF; continue with fresh EXIF object
+            }
+        }
+
+        // Canvas already baked orientation into pixels; reset Orientation to normal (1)
+        exifObj['0th'][piexif.ImageIFD.Orientation] = 1;
+
+        // Write capture date/time
+        const exifDateStr = formatExifDateTime(date);
+        exifObj['0th'][piexif.ImageIFD.DateTime] = exifDateStr;
+        exifObj.Exif[piexif.ExifIFD.DateTimeOriginal] = exifDateStr;
+        exifObj.Exif[piexif.ExifIFD.DateTimeDigitized] = exifDateStr;
+
+        // Write GPS coordinates if available
+        const hasCoords =
+            position?.coords &&
+            typeof position.coords.latitude === 'number' &&
+            typeof position.coords.longitude === 'number';
+
+        if (hasCoords) {
+            const { latitude, longitude, altitude } = position.coords;
+            exifObj.GPS[piexif.GPSIFD.GPSLatitudeRef] = latitude >= 0 ? 'N' : 'S';
+            exifObj.GPS[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(latitude));
+            exifObj.GPS[piexif.GPSIFD.GPSLongitudeRef] = longitude >= 0 ? 'E' : 'W';
+            exifObj.GPS[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(longitude));
+
+            if (typeof altitude === 'number' && !Number.isNaN(altitude)) {
+                exifObj.GPS[piexif.GPSIFD.GPSAltitudeRef] = altitude >= 0 ? 0 : 1;
+                exifObj.GPS[piexif.GPSIFD.GPSAltitude] = [Math.round(Math.abs(altitude) * 100), 100];
+            }
+
+            const pad = (n) => String(n).padStart(2, '0');
+            exifObj.GPS[piexif.GPSIFD.GPSDateStamp] = `${date.getUTCFullYear()}:${pad(date.getUTCMonth() + 1)}:${pad(date.getUTCDate())}`;
+            exifObj.GPS[piexif.GPSIFD.GPSTimeStamp] = [
+                [date.getUTCHours(), 1],
+                [date.getUTCMinutes(), 1],
+                [date.getUTCSeconds(), 1],
+            ];
+        }
+
+        const exifBytes = piexif.dump(exifObj);
+        const jpegDataUrl = await blobToDataUrl(jpegBlob);
+        const withExifDataUrl = piexif.insert(exifBytes, jpegDataUrl);
+        return jpegDataUrlToBlob(withExifDataUrl);
+    } catch (err) {
+        console.warn('EXIF metadata injection skipped:', err);
+        return jpegBlob;
+    }
+};
+
 /**
  * Creates a high-resolution JPEG File copy with a 50% transparent white bottom bar
  * containing GPS coordinates and date/time in black Arial font.
@@ -330,7 +422,8 @@ export const createStampedPhotoFile = async (sourceBlob, position, date = new Da
         ctx.textAlign = 'center';
         ctx.fillText(dateText, middleX, centerY);
 
-        const blob = await canvasToJpegBlob(canvas, 0.95);
+        const rawBlob = await canvasToJpegBlob(canvas, 0.95);
+        const blob = await injectExifMetadata(rawBlob, sourceBlob, position, date);
         const filename = buildStampedPhotoFilename(date, sectionLabel);
         const file = new File([blob], filename, {
             type: 'image/jpeg',
