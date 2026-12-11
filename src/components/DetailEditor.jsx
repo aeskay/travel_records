@@ -326,7 +326,13 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                 });
             } else {
                 const res = await savePhotoLocally(blob, filename);
-                showToast?.(res.savedTo === 'folder' ? `Stamped photo saved to "${res.folderName}"` : 'Stamped photo saved to Downloads');
+                if (res.savedTo === 'folder') {
+                    showToast?.(`Stamped photo saved to "${res.folderName}"`);
+                } else if (res.fallbackReason) {
+                    showToast?.(`Saved to Downloads (${res.fallbackReason})`);
+                } else {
+                    showToast?.('Stamped photo saved to Downloads');
+                }
             }
         } catch (err) {
             console.error('Failed to prepare local stamped photo:', err);

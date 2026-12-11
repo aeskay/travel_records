@@ -36,6 +36,13 @@ export const pickPhotoFolder = async () => {
         throw new Error('Folder selection is not supported in this browser.');
     }
     const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    let permission = await handle.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') {
+        permission = await handle.requestPermission({ mode: 'readwrite' });
+    }
+    if (permission !== 'granted') {
+        throw new Error(`Folder write permission was ${permission}.`);
+    }
     const db = await getFolderDB();
     await db.put(FOLDER_STORE_NAME, {
         id: FOLDER_HANDLE_KEY,
@@ -369,6 +376,7 @@ export const downloadPhotoBlob = (blob, filename) => {
  */
 export const savePhotoLocally = async (blob, filename) => {
     const saved = await getSavedPhotoFolder();
+    let fallbackReason = null;
     if (saved?.handle) {
         try {
             let permission = await saved.handle.queryPermission({ mode: 'readwrite' });
@@ -382,10 +390,12 @@ export const savePhotoLocally = async (blob, filename) => {
                 await writable.close();
                 return { savedTo: 'folder', folderName: saved.name };
             }
+            fallbackReason = `Folder permission: ${permission}`;
         } catch (err) {
             console.warn('Custom folder save failed, falling back to Downloads:', err);
+            fallbackReason = err?.message || err?.name || 'Folder write failed';
         }
     }
     downloadPhotoBlob(blob, filename);
-    return { savedTo: 'downloads' };
+    return { savedTo: 'downloads', fallbackReason };
 };
