@@ -1,5 +1,58 @@
+import { openDB } from 'idb';
+
 const SAVE_PHOTOS_TO_DOWNLOADS_KEY = 'save-stamped-photos-locally';
 const MAX_CANVAS_PIXELS = 16_000_000; // Safe upper bound for iOS Safari canvas memory (~16 MP)
+const FOLDER_DB_NAME = 'trip-photo-folder-db';
+const FOLDER_STORE_NAME = 'settings';
+const FOLDER_HANDLE_KEY = 'directoryHandle';
+
+const getFolderDB = () => {
+    return openDB(FOLDER_DB_NAME, 1, {
+        upgrade(db) {
+            if (!db.objectStoreNames.contains(FOLDER_STORE_NAME)) {
+                db.createObjectStore(FOLDER_STORE_NAME, { keyPath: 'id' });
+            }
+        },
+    });
+};
+
+export const supportsCustomPhotoFolder = () => {
+    return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+};
+
+export const getSavedPhotoFolder = async () => {
+    if (!supportsCustomPhotoFolder()) return null;
+    try {
+        const db = await getFolderDB();
+        const record = await db.get(FOLDER_STORE_NAME, FOLDER_HANDLE_KEY);
+        return record?.handle ? { handle: record.handle, name: record.name || record.handle.name } : null;
+    } catch {
+        return null;
+    }
+};
+
+export const pickPhotoFolder = async () => {
+    if (!supportsCustomPhotoFolder()) {
+        throw new Error('Folder selection is not supported in this browser.');
+    }
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    const db = await getFolderDB();
+    await db.put(FOLDER_STORE_NAME, {
+        id: FOLDER_HANDLE_KEY,
+        handle,
+        name: handle.name,
+    });
+    return handle.name;
+};
+
+export const clearSavedPhotoFolder = async () => {
+    try {
+        const db = await getFolderDB();
+        await db.delete(FOLDER_STORE_NAME, FOLDER_HANDLE_KEY);
+    } catch {
+        // Ignore storage errors
+    }
+};
 
 /**
  * Reads the per-device preference for saving stamped high-res camera photos locally.
@@ -72,14 +125,13 @@ export const sharePhotoFiles = async (items) => {
 };
 
 /**
- * Formats coordinates and timestamp as:
- * "xx.xxxxxxx, yy.yyyyyyy | MM.DD.YYYY HH:MM AM"
+ * Formats coordinates, date, and time into separate stamp parts.
  *
  * @param {GeolocationPosition|null} position
  * @param {Date} date
- * @returns {string}
+ * @returns {{ coordText: string, dateText: string, timeText: string }}
  */
-export const formatPhotoStampText = (position, date = new Date()) => {
+export const formatPhotoStampParts = (position, date = new Date()) => {
     const hasCoords =
         position?.coords &&
         typeof position.coords.latitude === 'number' &&
@@ -98,7 +150,23 @@ export const formatPhotoStampText = (position, date = new Date()) => {
     const hours12 = String(hours24 % 12 || 12).padStart(2, '0');
     const minutes = String(date.getMinutes()).padStart(2, '0');
 
-    return `${coordText} | ${month}.${day}.${year} ${hours12}:${minutes} ${ampm}`;
+    return {
+        coordText,
+        dateText: `${month}.${day}.${year}`,
+        timeText: `${hours12}:${minutes} ${ampm}`,
+    };
+};
+
+/**
+ * Formats coordinates and timestamp as a single string.
+ *
+ * @param {GeolocationPosition|null} position
+ * @param {Date} date
+ * @returns {string}
+ */
+export const formatPhotoStampText = (position, date = new Date()) => {
+    const { coordText, dateText, timeText } = formatPhotoStampParts(position, date);
+    return `${coordText}   ${dateText}   ${timeText}`;
 };
 
 /**
@@ -211,30 +279,49 @@ export const createStampedPhotoFile = async (sourceBlob, position, date = new Da
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
 
-        const stampText = formatPhotoStampText(position, date);
+        const { coordText, dateText, timeText } = formatPhotoStampParts(position, date);
 
-        // Scale Arial text proportionally to image width and ensure it fits within 92% width
+        // Edge padding (4% each side) and proportional Arial text scaled to fit with even gaps
+        const edgePadding = Math.max(12, Math.round(targetWidth * 0.04));
+        const usableWidth = Math.max(1, targetWidth - edgePadding * 2);
         let fontSize = Math.max(14, Math.round(targetWidth * 0.028));
         ctx.font = `${fontSize}px Arial, Helvetica, sans-serif`;
-        const maxTextWidth = targetWidth * 0.92;
-        const measuredWidth = ctx.measureText(stampText).width;
-        if (measuredWidth > maxTextWidth && measuredWidth > 0) {
-            fontSize = Math.max(10, Math.floor(fontSize * (maxTextWidth / measuredWidth)));
+
+        const minGap = Math.max(12, Math.round(targetWidth * 0.03));
+        const totalTextWidth =
+            ctx.measureText(coordText).width +
+            ctx.measureText(dateText).width +
+            ctx.measureText(timeText).width;
+        const requiredWidth = totalTextWidth + minGap * 2;
+        if (requiredWidth > usableWidth && totalTextWidth > 0) {
+            fontSize = Math.max(10, Math.floor(fontSize * (usableWidth / requiredWidth)));
             ctx.font = `${fontSize}px Arial, Helvetica, sans-serif`;
         }
 
         const barHeight = Math.round(fontSize * 1.9);
         const barY = targetHeight - barHeight;
+        const centerY = barY + barHeight / 2;
 
         // 50% transparent white strip across the bottom
         ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.fillRect(0, barY, targetWidth, barHeight);
 
-        // Black Arial text centered in the strip
+        // Black Arial text: coordinates left, date centered between them, time right
         ctx.fillStyle = '#000000';
-        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(stampText, targetWidth / 2, barY + barHeight / 2);
+
+        const coordWidth = ctx.measureText(coordText).width;
+        const timeWidth = ctx.measureText(timeText).width;
+
+        ctx.textAlign = 'left';
+        ctx.fillText(coordText, edgePadding, centerY);
+
+        ctx.textAlign = 'right';
+        ctx.fillText(timeText, targetWidth - edgePadding, centerY);
+
+        const middleX = (edgePadding + coordWidth + (targetWidth - edgePadding - timeWidth)) / 2;
+        ctx.textAlign = 'center';
+        ctx.fillText(dateText, middleX, centerY);
 
         const blob = await canvasToJpegBlob(canvas, 0.95);
         const filename = buildStampedPhotoFilename(date, sectionLabel);
@@ -270,4 +357,35 @@ export const downloadPhotoBlob = (blob, filename) => {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+};
+
+/**
+ * Saves a photo Blob to the user-selected custom folder (if supported & configured),
+ * falling back to standard browser Downloads.
+ *
+ * @param {Blob} blob
+ * @param {string} filename
+ * @returns {Promise<{ savedTo: 'folder'|'downloads', folderName?: string }>}
+ */
+export const savePhotoLocally = async (blob, filename) => {
+    const saved = await getSavedPhotoFolder();
+    if (saved?.handle) {
+        try {
+            let permission = await saved.handle.queryPermission({ mode: 'readwrite' });
+            if (permission === 'prompt') {
+                permission = await saved.handle.requestPermission({ mode: 'readwrite' });
+            }
+            if (permission === 'granted') {
+                const fileHandle = await saved.handle.getFileHandle(filename, { create: true });
+                const writable = await fileHandle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                return { savedTo: 'folder', folderName: saved.name };
+            }
+        } catch (err) {
+            console.warn('Custom folder save failed, falling back to Downloads:', err);
+        }
+    }
+    downloadPhotoBlob(blob, filename);
+    return { savedTo: 'downloads' };
 };

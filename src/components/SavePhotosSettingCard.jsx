@@ -1,6 +1,13 @@
-import { useState } from 'react';
-import { Camera } from 'lucide-react';
-import { getSavePhotosToDownloads, setSavePhotosToDownloads } from '../utils/localPhotoSaver';
+import { useState, useEffect } from 'react';
+import { Camera, FolderOpen, RotateCcw } from 'lucide-react';
+import {
+    getSavePhotosToDownloads,
+    setSavePhotosToDownloads,
+    supportsCustomPhotoFolder,
+    getSavedPhotoFolder,
+    pickPhotoFolder,
+    clearSavedPhotoFolder,
+} from '../utils/localPhotoSaver';
 
 /**
  * Per-device toggle card controlling whether newly captured camera photos
@@ -8,6 +15,15 @@ import { getSavePhotosToDownloads, setSavePhotosToDownloads } from '../utils/loc
  */
 const SavePhotosSettingCard = () => {
     const [enabled, setEnabled] = useState(() => getSavePhotosToDownloads());
+    const [folderName, setFolderName] = useState(null);
+    const canPickFolder = supportsCustomPhotoFolder();
+
+    useEffect(() => {
+        if (!canPickFolder) return;
+        getSavedPhotoFolder().then((saved) => {
+            setFolderName(saved?.name || null);
+        });
+    }, [canPickFolder]);
 
     const handleToggle = () => {
         const next = !enabled;
@@ -15,27 +31,37 @@ const SavePhotosSettingCard = () => {
         setSavePhotosToDownloads(next);
     };
 
+    const handleChooseFolder = async () => {
+        try {
+            const name = await pickPhotoFolder();
+            setFolderName(name);
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                console.error('Failed to select folder:', err);
+            }
+        }
+    };
+
+    const handleResetFolder = async () => {
+        await clearSavedPhotoFolder();
+        setFolderName(null);
+    };
+
     return (
         <div className="card">
             <div className="flex justify-between items-center gap-4">
                 <div style={{ flex: 1, minWidth: 0 }}>
-                    <h3 className="text-lg font-medium flex items-center gap-2" style={{ marginBottom: '4px' }}>
+                    <h3 className="text-lg font-medium flex items-center gap-2" style={{ margin: 0 }}>
                         <Camera size={20} className="text-primary" />
-                        <span>Save Images to Downloads</span>
+                        <span>Save Images Locally</span>
                     </h3>
-                    <p className="text-sm text-muted" style={{ margin: 0, lineHeight: 1.45 }}>
-                        Save a high-resolution local copy with GPS coordinates and date/time stamped at the bottom whenever you take a photo. The online synced copy stays unchanged.
-                    </p>
-                    <p className="text-muted" style={{ margin: '6px 0 0', fontSize: '0.75rem', lineHeight: 1.4 }}>
-                        Android saves directly to Downloads. iPhone opens a quick prompt to save to Apple Photos (or Files).
-                    </p>
                 </div>
 
                 <button
                     type="button"
                     role="switch"
                     aria-checked={enabled}
-                    aria-label="Save images to downloads"
+                    aria-label="Save images locally"
                     onClick={handleToggle}
                     style={{
                         position: 'relative',
@@ -65,6 +91,43 @@ const SavePhotosSettingCard = () => {
                     />
                 </button>
             </div>
+
+            {enabled && canPickFolder && (
+                <div
+                    className="flex items-center justify-between gap-2 flex-wrap"
+                    style={{
+                        marginTop: '12px',
+                        paddingTop: '12px',
+                        borderTop: '1px solid hsl(var(--border))',
+                        fontSize: '0.85rem',
+                    }}
+                >
+                    <span className="text-muted">
+                        Folder: <strong style={{ color: 'hsl(var(--foreground))' }}>{folderName || 'Downloads (default)'}</strong>
+                    </span>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={handleChooseFolder}
+                            style={{ padding: '4px 10px', fontSize: '0.8rem' }}
+                        >
+                            <FolderOpen size={14} /> Choose Folder
+                        </button>
+                        {folderName && (
+                            <button
+                                type="button"
+                                className="btn btn-ghost"
+                                onClick={handleResetFolder}
+                                title="Reset to Downloads"
+                                style={{ padding: '4px 8px', fontSize: '0.8rem' }}
+                            >
+                                <RotateCcw size={14} />
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

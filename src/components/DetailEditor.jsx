@@ -18,7 +18,7 @@ import {
     canShareImageFiles,
     sharePhotoFiles,
     createStampedPhotoFile,
-    downloadPhotoBlob,
+    savePhotoLocally,
 } from '../utils/localPhotoSaver';
 
 const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
@@ -266,31 +266,34 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         setPendingLocalPhotos([]);
     }, []);
 
+    const saveItemsLocallyWithToast = async (items) => {
+        const results = await Promise.all(items.map(item => savePhotoLocally(item.blob, item.filename)));
+        const customFolder = results.find(r => r.savedTo === 'folder')?.folderName;
+        showToast?.(customFolder ? `Stamped photo saved to "${customFolder}"` : 'Stamped photo saved to Downloads');
+    };
+
     const handleSharePendingPhotos = async () => {
         const items = pendingLocalPhotosRef.current;
         if (!items || items.length === 0) return;
         try {
             const status = await sharePhotoFiles(items);
             if (status === 'unsupported') {
-                items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
-                showToast?.('Stamped photo saved to Downloads');
+                await saveItemsLocallyWithToast(items);
             }
             clearPendingLocalPhotos();
         } catch (err) {
             if (err?.name !== 'AbortError') {
-                items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+                await saveItemsLocallyWithToast(items);
                 clearPendingLocalPhotos();
-                showToast?.('Stamped photo saved to Downloads');
             }
         }
     };
 
-    const handleDownloadPendingPhotos = () => {
+    const handleDownloadPendingPhotos = async () => {
         const items = pendingLocalPhotosRef.current;
         if (!items || items.length === 0) return;
-        items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+        await saveItemsLocallyWithToast(items);
         clearPendingLocalPhotos();
-        showToast?.('Stamped photo saved to Downloads');
     };
 
     const saveCapturedPhotoLocally = async (sourceFile, mediaId, captureTime) => {
@@ -322,8 +325,8 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                     return next;
                 });
             } else {
-                downloadPhotoBlob(blob, filename);
-                showToast?.('Stamped photo saved to Downloads');
+                const res = await savePhotoLocally(blob, filename);
+                showToast?.(res.savedTo === 'folder' ? `Stamped photo saved to "${res.folderName}"` : 'Stamped photo saved to Downloads');
             }
         } catch (err) {
             console.error('Failed to prepare local stamped photo:', err);
