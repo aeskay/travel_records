@@ -5,6 +5,7 @@ import { useUser } from '../context/UserContext';
 import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, Calendar, X, Check, Wrench, User, Mail, Moon, Sun, Sunset, LogOut, Copy, CheckCheck, Activity, RotateCcw, Filter, ArrowUpDown, Search, Clock, ChevronDown } from 'lucide-react';
 import { useNotification } from '../context/NotificationContext';
 import GlobalSearch from './GlobalSearch';
+import SavePhotosSettingCard from './SavePhotosSettingCard';
 import './ProjectSelection.css';
 
 const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
@@ -753,7 +754,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
 
                     {/* Settings Tab Content */}
                     {activeTab === 'settings' && (
-                        <div style={{ maxWidth: '600px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                        <div style={{ maxWidth: '600px', display: 'flex', flexDirection: 'column', gap: '24px', overflowY: 'auto', paddingBottom: '16px' }}>
                             <div className="card">
                                 <h3 className="text-lg font-medium mb-4 flex items-center gap-2">
                                     <User size={20} className="text-primary" /> Profile
@@ -802,6 +803,8 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                                     </div>
                                 </div>
                             </div>
+
+                            <SavePhotosSettingCard />
                         </div>
                     )}
 

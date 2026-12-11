@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDetails, addDetail, updateDetail, deleteDetail, addSection, subscribeToDetails } from '../db';
 import { getAccurateCurrentPosition } from '../utils/geoUtils';
 import { fetchWeather, formatWeatherString } from '../utils/weatherUtils';
-import { History, Save, Edit3, Camera, Mic, X, Image as LucideImage, Square, Trash2, Check, RotateCcw, RefreshCw, Bold, Italic, Underline, Link, List, ListOrdered, RemoveFormatting, Strikethrough, ExternalLink, Images, AlertTriangle } from 'lucide-react';
+import { History, Save, Edit3, Camera, Mic, X, Image as LucideImage, Square, Trash2, Check, RotateCcw, RefreshCw, Bold, Italic, Underline, Link, List, ListOrdered, RemoveFormatting, Strikethrough, ExternalLink, Images, AlertTriangle, Download } from 'lucide-react';
 import ImageResizer from './ImageResizer';
 import ImageLightbox from './ImageLightbox';
 import PhotoAnnotatorModal from './PhotoAnnotatorModal';
@@ -12,10 +12,18 @@ import { useVoiceLogger } from '../hooks/useVoiceLogger';
 import { useLocation } from '../context/LocationContext';
 import { saveLocalMedia, getLocalMedia } from '../utils/mediaStore';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
+import {
+    getSavePhotosToDownloads,
+    isIOSDevice,
+    canShareImageFiles,
+    sharePhotoFiles,
+    createStampedPhotoFile,
+    downloadPhotoBlob,
+} from '../utils/localPhotoSaver';
 
 const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
     const { user } = useUser();
-    const { showAlert, showConfirm } = useNotification();
+    const { showAlert, showConfirm, showToast } = useNotification();
     const [details, setDetails] = useState([]);
     const [isSaving, setIsSaving] = useState(false);
     const [editingId, setEditingId] = useState(null); // ID of detail being edited
@@ -24,6 +32,8 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
     const [lightboxState, setLightboxState] = useState(null); // { src, initialIndex }
     const [showGallery, setShowGallery] = useState(false);
     const [galleryPhotos, setGalleryPhotos] = useState([]);
+    const [pendingLocalPhotos, setPendingLocalPhotos] = useState([]);
+    const pendingLocalPhotosRef = useRef([]);
 
     // Voice Logger Hook
     const {
@@ -80,6 +90,8 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
     useEffect(() => {
         capturePosRef.current = null;
         isInteractingRef.current = false;
+        pendingLocalPhotosRef.current = [];
+        setPendingLocalPhotos([]);
     }, [section?.docId]);
 
     // Real-time subscription
@@ -249,17 +261,92 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         }
     };
 
-    const handleImageSelect = async (e) => {
+    const clearPendingLocalPhotos = useCallback(() => {
+        pendingLocalPhotosRef.current = [];
+        setPendingLocalPhotos([]);
+    }, []);
+
+    const handleSharePendingPhotos = async () => {
+        const items = pendingLocalPhotosRef.current;
+        if (!items || items.length === 0) return;
+        try {
+            const status = await sharePhotoFiles(items);
+            if (status === 'unsupported') {
+                items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+                showToast?.('Stamped photo saved to Downloads');
+            }
+            clearPendingLocalPhotos();
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+                clearPendingLocalPhotos();
+                showToast?.('Stamped photo saved to Downloads');
+            }
+        }
+    };
+
+    const handleDownloadPendingPhotos = () => {
+        const items = pendingLocalPhotosRef.current;
+        if (!items || items.length === 0) return;
+        items.forEach(item => downloadPhotoBlob(item.blob, item.filename));
+        clearPendingLocalPhotos();
+        showToast?.('Stamped photo saved to Downloads');
+    };
+
+    const saveCapturedPhotoLocally = async (sourceFile, mediaId, captureTime) => {
+        try {
+            let position = capturePosRef.current || latestPosRef.current;
+            if (!position) {
+                try {
+                    position = await getAccurateCurrentPosition({ timeout: 1500, desiredAccuracy: 25 });
+                    if (position) {
+                        capturePosRef.current = position;
+                    }
+                } catch {
+                    // Proceed without GPS rather than skipping local photo saving
+                }
+            }
+
+            const sectionLabel = section?.id || section?.name || '';
+            const { blob, file: stampedFile, filename } = await createStampedPhotoFile(
+                sourceFile,
+                position,
+                captureTime,
+                sectionLabel
+            );
+
+            if (isIOSDevice() && canShareImageFiles([stampedFile])) {
+                setPendingLocalPhotos(prev => {
+                    const next = [...prev, { id: mediaId, blob, file: stampedFile, filename }];
+                    pendingLocalPhotosRef.current = next;
+                    return next;
+                });
+            } else {
+                downloadPhotoBlob(blob, filename);
+                showToast?.('Stamped photo saved to Downloads');
+            }
+        } catch (err) {
+            console.error('Failed to prepare local stamped photo:', err);
+            showToast?.('Could not save local stamped photo');
+        }
+    };
+
+    const handleImageSelect = async (e, fromCamera = false) => {
         recordCaptureLocation();
-        const file = e.target.files[0];
+        const file = e.target.files?.[0];
         if (!file) return;
+        e.target.value = '';
 
         const mediaId = crypto.randomUUID();
         await saveLocalMedia(mediaId, file, 'image');
         const localUrl = URL.createObjectURL(file);
         const imgHtml = `<img src="${localUrl}" data-media-id="${mediaId}" style="max-width: 100%; width: 200px; border-radius: 8px; margin: 0.5rem 0;" /><br/>`;
         insertHtmlAtCursor(imgHtml);
-        e.target.value = '';
+
+        if (fromCamera && getSavePhotosToDownloads()) {
+            const captureTime = new Date();
+            void saveCapturedPhotoLocally(file, mediaId, captureTime);
+        }
     };
 
     const [debugLogs, setDebugLogs] = useState([]);
@@ -288,6 +375,19 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         const hasText = editorRef.current.textContent.trim().length > 0;
         const hasMedia = content.includes('<img') || content.includes('<audio');
         if (!hasText && !hasMedia) return;
+
+        // On iOS, open the Share Sheet synchronously at the tap so Safari preserves user activation
+        const unsavedLocalPhotos = pendingLocalPhotosRef.current;
+        if (unsavedLocalPhotos.length > 0 && isIOSDevice()) {
+            try {
+                await sharePhotoFiles(unsavedLocalPhotos);
+            } catch (err) {
+                if (err?.name !== 'AbortError') {
+                    console.warn('Share sheet skipped on Add Note:', err);
+                }
+            }
+            clearPendingLocalPhotos();
+        }
 
         setIsSaving(true);
         try {
@@ -744,10 +844,64 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                         onDeselect={() => setSelectedImg(null)}
                         onAnnotate={() => setAnnotatingImg(selectedImg)}
                         onRemove={() => {
+                            const removedId = selectedImg.getAttribute('data-media-id');
+                            if (removedId) {
+                                setPendingLocalPhotos(prev => {
+                                    const next = prev.filter(p => p.id !== removedId);
+                                    pendingLocalPhotosRef.current = next;
+                                    return next;
+                                });
+                            }
                             selectedImg.remove();
                             setSelectedImg(null);
                         }}
                     />
+                )}
+
+                {/* iOS Share Sheet prompt for stamped local camera photos */}
+                {pendingLocalPhotos.length > 0 && (
+                    <div
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-[hsl(var(--border))]"
+                        style={{ backgroundColor: 'hsl(var(--primary) / 0.1)' }}
+                    >
+                        <span className="text-xs font-medium flex items-center gap-2">
+                            <Camera size={14} className="text-primary" />
+                            <span>
+                                {pendingLocalPhotos.length === 1
+                                    ? 'Stamped photo ready to save to iPhone Photos'
+                                    : `${pendingLocalPhotos.length} stamped photos ready to save to iPhone Photos`}
+                            </span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleSharePendingPhotos}
+                                className="btn btn-primary"
+                                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                            >
+                                Save to Photos
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleDownloadPendingPhotos}
+                                className="btn btn-outline"
+                                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                                title="Download to Files app"
+                            >
+                                <Download size={13} /> Files
+                            </button>
+                            <button
+                                type="button"
+                                onClick={clearPendingLocalPhotos}
+                                className="btn btn-ghost"
+                                style={{ padding: '4px' }}
+                                title="Dismiss"
+                                aria-label="Dismiss local photo save prompt"
+                            >
+                                <X size={14} />
+                            </button>
+                        </div>
+                    </div>
                 )}
 
                 {/* Toolbar */}
@@ -760,7 +914,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                             accept="image/*"
                             capture="environment"
                             className="hidden"
-                            onChange={handleImageSelect}
+                            onChange={(e) => handleImageSelect(e, true)}
                         />
                         {/* Gallery Input (No Capture) */}
                         <input
@@ -768,7 +922,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                             ref={galleryInputRef}
                             accept="image/*"
                             className="hidden"
-                            onChange={handleImageSelect}
+                            onChange={(e) => handleImageSelect(e, false)}
                         />
 
                         <button
