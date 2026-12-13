@@ -155,6 +155,8 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                             photos.push({
                                 src: resolvedSrc,
                                 timestamp: d.timestamp,
+                                detailId: d.id,
+                                mediaId: mediaId || null,
                                 id: `${d.id}_${photos.length}`,
                             });
                         }
@@ -667,8 +669,13 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                             onEditCancel={() => setEditingId(null)}
                             onEditSave={(content) => handleUpdate(detail, content)}
                             onDelete={() => handleDelete(detail.id)}
-                            onImageClick={(src) => {
-                                const foundIdx = galleryPhotos.findIndex(p => p.src === src);
+                            onImageClick={(src, mediaId) => {
+                                let foundIdx = galleryPhotos.findIndex(p =>
+                                    p.src === src || (mediaId && p.mediaId === mediaId)
+                                );
+                                if (foundIdx < 0) {
+                                    foundIdx = galleryPhotos.findIndex(p => p.detailId === detail.id);
+                                }
                                 setLightboxState({ src, initialIndex: foundIdx >= 0 ? foundIdx : 0 });
                             }}
                         />
@@ -1443,7 +1450,7 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
                             const sel = window.getSelection();
                             if (!sel || sel.toString().length === 0) {
                                 e.preventDefault();
-                                onImageClick(e.target.src);
+                                onImageClick(e.target.src, e.target.getAttribute('data-media-id'));
                             }
                         }
                     }}
