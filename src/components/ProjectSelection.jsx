@@ -2,10 +2,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { getProjects, createProject, deleteProject, updateProject, duplicateProject, getSectionCountsForProject, canUserAccessProject } from '../db';
 import { useUser } from '../context/UserContext';
-import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, Calendar, X, Check, Wrench, User, Mail, Moon, Sun, Sunset, LogOut, Copy, CheckCheck, Activity, RotateCcw, Filter, ArrowUpDown, Search, Clock, ChevronDown } from 'lucide-react';
+import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, MapPin, Calendar, X, Check, Wrench, User, Mail, Moon, Sun, Sunset, LogOut, Copy, CheckCheck, Activity, RotateCcw, Filter, ArrowUpDown, Search, Clock, ChevronDown } from 'lucide-react';
 import { useNotification } from '../context/NotificationContext';
 import GlobalSearch from './GlobalSearch';
 import SavePhotosSettingCard from './SavePhotosSettingCard';
+import AllLocationsMap from './AllLocationsMap';
 import './ProjectSelection.css';
 
 const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
@@ -240,23 +241,19 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
 
     // 2. Counts per tab (before toolbar filters)
     const tabCounts = useMemo(() => {
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
         return {
             inprogress: accessibleProjects.filter(p => p.status !== 'completed').length,
             completed: accessibleProjects.filter(p => p.status === 'completed').length,
-            recent: accessibleProjects.filter(p => p.createdAt && new Date(p.createdAt) > thirtyDaysAgo).length,
             all: accessibleProjects.length
         };
     }, [accessibleProjects]);
 
     // 3. Projects matching the active sidebar tab
     const tabProjects = useMemo(() => {
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
         return accessibleProjects.filter(p => {
             const isCompleted = p.status === 'completed';
             if (activeTab === 'inprogress') return !isCompleted;
             if (activeTab === 'completed') return isCompleted;
-            if (activeTab === 'recent') return p.createdAt && new Date(p.createdAt) > thirtyDaysAgo;
             return true; // 'all'
         });
     }, [accessibleProjects, activeTab]);
@@ -511,20 +508,19 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                             <span className="sidebar-count-badge">{tabCounts.completed}</span>
                         </button>
                         <button
-                            onClick={() => setActiveTab('recent')}
-                            className={`sidebar-btn ${activeTab === 'recent' ? 'active' : ''}`}
-                        >
-                            <Calendar size={18} />
-                            <span>Recent</span>
-                            <span className="sidebar-count-badge">{tabCounts.recent}</span>
-                        </button>
-                        <button
                             onClick={() => setActiveTab('all')}
                             className={`sidebar-btn ${activeTab === 'all' ? 'active' : ''}`}
                         >
                             <FolderOpen size={18} />
                             <span>All Trips</span>
                             <span className="sidebar-count-badge">{tabCounts.all}</span>
+                        </button>
+                        <button
+                            onClick={() => setActiveTab('locations')}
+                            className={`sidebar-btn ${activeTab === 'locations' ? 'active' : ''}`}
+                        >
+                            <MapPin size={18} />
+                            <span>All Locations</span>
                         </button>
                         <button
                             onClick={() => setActiveTab('settings')}
@@ -547,10 +543,10 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                                 {activeTab === 'inprogress' && 'In Progress'}
                                 {activeTab === 'completed' && 'Completed Trips'}
                                 {activeTab === 'all' && 'All Trips'}
-                                {activeTab === 'recent' && 'Recent Trips'}
+                                {activeTab === 'locations' && 'All Locations'}
                                 {activeTab === 'settings' && 'Settings & Profile'}
                             </h2>
-                            {activeTab !== 'settings' && (
+                            {activeTab !== 'settings' && activeTab !== 'locations' && (
                                 <span className="results-counter">
                                     {hasActiveFilters
                                         ? `${filteredProjects.length} of ${tabProjects.length} trips`
@@ -559,7 +555,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                             )}
                         </div>
 
-                        {activeTab !== 'settings' && (
+                        {activeTab !== 'settings' && activeTab !== 'locations' && (
                             <div className="header-search-actions">
                                 <GlobalSearch
                                     projects={accessibleProjects}
@@ -588,7 +584,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                     </div>
 
                     {/* Filter & Sort Toolbar (Collapsible) */}
-                    {activeTab !== 'settings' && hasAssignedTrips && showFilters && (
+                    {activeTab !== 'settings' && activeTab !== 'locations' && hasAssignedTrips && showFilters && (
                         <div className="filters-toolbar">
                             <div className="filters-row">
                                 {/* Quick "Created by Me" Toggle Pill */}
@@ -808,8 +804,20 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                         </div>
                     )}
 
-                    {/* Projects Grid (Only show if NOT settings) */}
-                    {activeTab !== 'settings' && (
+                    {/* All Locations Map View */}
+                    {activeTab === 'locations' && (
+                        <AllLocationsMap
+                            projects={accessibleProjects}
+                            theme={theme}
+                            onOpenSection={(project, section) => {
+                                onSelectProject(project);
+                                if (section && onNavigateToSection) onNavigateToSection(section);
+                            }}
+                        />
+                    )}
+
+                    {/* Projects Grid (Only show if NOT settings or locations) */}
+                    {activeTab !== 'settings' && activeTab !== 'locations' && (
                         <div className="projects-grid">
 
                             {/* Create New Trip - Dotted Card (Desktop Only, hide on Completed tab) */}
@@ -1135,7 +1143,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
             )}
 
             {/* Mobile Create FAB */}
-            {hasAssignedTrips && activeTab !== 'settings' && (
+            {hasAssignedTrips && activeTab !== 'settings' && activeTab !== 'locations' && (
                 <button
                     className="fab-create-btn"
                     onClick={() => {

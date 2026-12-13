@@ -248,9 +248,51 @@ const formatExifDateTime = (date) => {
     return `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 };
 
+const applyTimestampAndGpsToExif = (exifObj, position, date) => {
+    // Canvas already baked orientation into pixels; reset Orientation to normal (1)
+    exifObj['0th'][piexif.ImageIFD.Orientation] = 1;
+
+    // Write capture date/time
+    const exifDateStr = formatExifDateTime(date);
+    exifObj['0th'][piexif.ImageIFD.DateTime] = exifDateStr;
+    exifObj.Exif[piexif.ExifIFD.DateTimeOriginal] = exifDateStr;
+    exifObj.Exif[piexif.ExifIFD.DateTimeDigitized] = exifDateStr;
+
+    // Write GPS coordinates if available
+    const hasCoords =
+        position?.coords &&
+        typeof position.coords.latitude === 'number' &&
+        typeof position.coords.longitude === 'number';
+
+    if (hasCoords) {
+        const { latitude, longitude, altitude } = position.coords;
+        exifObj.GPS[piexif.GPSIFD.GPSVersionID] = [2, 3, 0, 0];
+        exifObj.GPS[piexif.GPSIFD.GPSLatitudeRef] = latitude >= 0 ? 'N' : 'S';
+        exifObj.GPS[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(latitude));
+        exifObj.GPS[piexif.GPSIFD.GPSLongitudeRef] = longitude >= 0 ? 'E' : 'W';
+        exifObj.GPS[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(longitude));
+
+        if (typeof altitude === 'number' && !Number.isNaN(altitude)) {
+            exifObj.GPS[piexif.GPSIFD.GPSAltitudeRef] = altitude >= 0 ? 0 : 1;
+            exifObj.GPS[piexif.GPSIFD.GPSAltitude] = [Math.round(Math.abs(altitude) * 100), 100];
+        }
+
+        const pad = (n) => String(n).padStart(2, '0');
+        exifObj.GPS[piexif.GPSIFD.GPSDateStamp] = `${date.getUTCFullYear()}:${pad(date.getUTCMonth() + 1)}:${pad(date.getUTCDate())}`;
+        exifObj.GPS[piexif.GPSIFD.GPSTimeStamp] = [
+            [date.getUTCHours(), 1],
+            [date.getUTCMinutes(), 1],
+            [date.getUTCSeconds(), 1],
+        ];
+    }
+    return exifObj;
+};
+
 const injectExifMetadata = async (jpegBlob, sourceBlob, position, date) => {
     try {
         let exifObj = { '0th': {}, Exif: {}, GPS: {} };
+        let loadedMake = null;
+        let loadedModel = null;
 
         // Preserve non-orientation camera metadata from original JPEG if available
         const srcType = (sourceBlob?.type || '').toLowerCase();
@@ -258,53 +300,37 @@ const injectExifMetadata = async (jpegBlob, sourceBlob, position, date) => {
             try {
                 const srcDataUrl = await blobToDataUrl(sourceBlob);
                 const loaded = piexif.load(srcDataUrl);
+                const copied0th = { ...(loaded['0th'] || {}) };
+                const copiedExif = { ...(loaded.Exif || {}) };
+                // Strip binary blobs that frequently break piexif.dump on Pixel/Samsung JPEGs
+                delete copiedExif[piexif.ExifIFD.MakerNote];
+                delete copiedExif[piexif.ExifIFD.UserComment];
+                if (typeof copied0th[piexif.ImageIFD.Make] === 'string') loadedMake = copied0th[piexif.ImageIFD.Make];
+                if (typeof copied0th[piexif.ImageIFD.Model] === 'string') loadedModel = copied0th[piexif.ImageIFD.Model];
                 exifObj = {
-                    '0th': { ...(loaded['0th'] || {}) },
-                    Exif: { ...(loaded.Exif || {}) },
-                    GPS: { ...(loaded.GPS || {}) },
+                    '0th': copied0th,
+                    Exif: copiedExif,
+                    GPS: {},
                 };
             } catch {
                 // Source image had no readable EXIF; continue with fresh EXIF object
             }
         }
 
-        // Canvas already baked orientation into pixels; reset Orientation to normal (1)
-        exifObj['0th'][piexif.ImageIFD.Orientation] = 1;
+        applyTimestampAndGpsToExif(exifObj, position, date);
 
-        // Write capture date/time
-        const exifDateStr = formatExifDateTime(date);
-        exifObj['0th'][piexif.ImageIFD.DateTime] = exifDateStr;
-        exifObj.Exif[piexif.ExifIFD.DateTimeOriginal] = exifDateStr;
-        exifObj.Exif[piexif.ExifIFD.DateTimeDigitized] = exifDateStr;
-
-        // Write GPS coordinates if available
-        const hasCoords =
-            position?.coords &&
-            typeof position.coords.latitude === 'number' &&
-            typeof position.coords.longitude === 'number';
-
-        if (hasCoords) {
-            const { latitude, longitude, altitude } = position.coords;
-            exifObj.GPS[piexif.GPSIFD.GPSLatitudeRef] = latitude >= 0 ? 'N' : 'S';
-            exifObj.GPS[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(latitude));
-            exifObj.GPS[piexif.GPSIFD.GPSLongitudeRef] = longitude >= 0 ? 'E' : 'W';
-            exifObj.GPS[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(longitude));
-
-            if (typeof altitude === 'number' && !Number.isNaN(altitude)) {
-                exifObj.GPS[piexif.GPSIFD.GPSAltitudeRef] = altitude >= 0 ? 0 : 1;
-                exifObj.GPS[piexif.GPSIFD.GPSAltitude] = [Math.round(Math.abs(altitude) * 100), 100];
-            }
-
-            const pad = (n) => String(n).padStart(2, '0');
-            exifObj.GPS[piexif.GPSIFD.GPSDateStamp] = `${date.getUTCFullYear()}:${pad(date.getUTCMonth() + 1)}:${pad(date.getUTCDate())}`;
-            exifObj.GPS[piexif.GPSIFD.GPSTimeStamp] = [
-                [date.getUTCHours(), 1],
-                [date.getUTCMinutes(), 1],
-                [date.getUTCSeconds(), 1],
-            ];
+        let exifBytes;
+        try {
+            exifBytes = piexif.dump(exifObj);
+        } catch {
+            // If any copied camera tag failed piexif.dump, fall back to clean minimal EXIF so GPS + date are never lost
+            const minimal = { '0th': {}, Exif: {}, GPS: {} };
+            if (loadedMake) minimal['0th'][piexif.ImageIFD.Make] = loadedMake;
+            if (loadedModel) minimal['0th'][piexif.ImageIFD.Model] = loadedModel;
+            applyTimestampAndGpsToExif(minimal, position, date);
+            exifBytes = piexif.dump(minimal);
         }
 
-        const exifBytes = piexif.dump(exifObj);
         const jpegDataUrl = await blobToDataUrl(jpegBlob);
         const withExifDataUrl = piexif.insert(exifBytes, jpegDataUrl);
         return jpegDataUrlToBlob(withExifDataUrl);

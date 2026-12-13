@@ -311,7 +311,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
             let position = capturePosRef.current || latestPosRef.current;
             if (!position) {
                 try {
-                    position = await getAccurateCurrentPosition({ timeout: 1500, desiredAccuracy: 25 });
+                    position = await getAccurateCurrentPosition({ timeout: 3500, desiredAccuracy: 50, maximumAge: 60000 });
                     if (position) {
                         capturePosRef.current = position;
                     }
