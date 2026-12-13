@@ -137,7 +137,9 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                 try {
                     const doc = new DOMParser().parseFromString(d.content, 'text/html');
                     const imgs = doc.querySelectorAll('img');
+                    let imgIdxInDetail = 0;
                     for (const img of imgs) {
+                        const currentImgIdx = imgIdxInDetail++;
                         const rawSrc = img.getAttribute('src') || '';
                         const mediaId = img.getAttribute('data-media-id') || (rawSrc.startsWith('local-media://') ? rawSrc.replace('local-media://', '') : '');
                         let resolvedSrc = rawSrc;
@@ -156,6 +158,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                                 src: resolvedSrc,
                                 timestamp: d.timestamp,
                                 detailId: d.id,
+                                imgIndexInDetail: currentImgIdx,
                                 mediaId: mediaId || null,
                                 id: `${d.id}_${photos.length}`,
                             });
@@ -669,10 +672,13 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                             onEditCancel={() => setEditingId(null)}
                             onEditSave={(content) => handleUpdate(detail, content)}
                             onDelete={() => handleDelete(detail.id)}
-                            onImageClick={(src, mediaId) => {
+                            onImageClick={(src, mediaId, imgIdxInDetail) => {
                                 let foundIdx = galleryPhotos.findIndex(p =>
                                     p.src === src || (mediaId && p.mediaId === mediaId)
                                 );
+                                if (foundIdx < 0 && typeof imgIdxInDetail === 'number' && imgIdxInDetail >= 0) {
+                                    foundIdx = galleryPhotos.findIndex(p => p.detailId === detail.id && p.imgIndexInDetail === imgIdxInDetail);
+                                }
                                 if (foundIdx < 0) {
                                     foundIdx = galleryPhotos.findIndex(p => p.detailId === detail.id);
                                 }
@@ -1450,7 +1456,9 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
                             const sel = window.getSelection();
                             if (!sel || sel.toString().length === 0) {
                                 e.preventDefault();
-                                onImageClick(e.target.src, e.target.getAttribute('data-media-id'));
+                                const allImgs = Array.from(e.currentTarget.querySelectorAll('img'));
+                                const imgIdxInDetail = allImgs.indexOf(e.target);
+                                onImageClick(e.target.src, e.target.getAttribute('data-media-id'), imgIdxInDetail);
                             }
                         }
                     }}
