@@ -6,11 +6,6 @@ const ImageLightbox = ({ src, photos = [], initialIndex = 0, onClose }) => {
     const [index, setIndex] = useState(initialIndex);
     const touchStartXRef = useRef(null);
 
-    useEffect(() => {
-        setIndex(initialIndex);
-        setScale(1);
-    }, [initialIndex]);
-
     const photoCount = Array.isArray(photos) ? photos.length : 0;
     const hasGallery = photoCount > 0;
     const safeIndex = hasGallery ? Math.min(Math.max(0, index), photoCount - 1) : 0;

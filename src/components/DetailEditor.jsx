@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { getDetails, addDetail, updateDetail, deleteDetail, addSection, subscribeToDetails } from '../db';
 import { getAccurateCurrentPosition } from '../utils/geoUtils';
 import { fetchWeather, formatWeatherString } from '../utils/weatherUtils';
@@ -23,6 +23,29 @@ import {
     downloadPhotoBlob,
 } from '../utils/localPhotoSaver';
 
+const findGalleryPhotoIndex = (photos, { detailId, src, mediaId, imgIdxInDetail }) => {
+    if (!Array.isArray(photos) || photos.length === 0) return -1;
+    let idx = -1;
+    if (detailId && typeof imgIdxInDetail === 'number' && imgIdxInDetail >= 0) {
+        idx = photos.findIndex(p => p.detailId === detailId && p.imgIndexInDetail === imgIdxInDetail);
+    }
+    if (idx < 0 && mediaId) {
+        if (detailId) {
+            idx = photos.findIndex(p => p.detailId === detailId && p.mediaId === mediaId);
+        }
+        if (idx < 0) {
+            idx = photos.findIndex(p => p.mediaId === mediaId);
+        }
+    }
+    if (idx < 0 && src) {
+        idx = photos.findIndex(p => p.src === src);
+    }
+    if (idx < 0 && detailId) {
+        idx = photos.findIndex(p => p.detailId === detailId);
+    }
+    return idx;
+};
+
 const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, currentTripName = '', viewingTripName = '', onReturnToCurrentTrip = null, onOpenOtherTrip = null }) => {
     const { user } = useUser();
     const { showAlert, showConfirm, showToast } = useNotification();
@@ -34,6 +57,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
     const [lightboxState, setLightboxState] = useState(null); // { src, initialIndex }
     const [showGallery, setShowGallery] = useState(false);
     const [galleryPhotos, setGalleryPhotos] = useState([]);
+    const galleryPhotosRef = useRef([]);
     const [pendingLocalPhotos, setPendingLocalPhotos] = useState([]);
     const pendingLocalPhotosRef = useRef([]);
     const [pendingFolderPhotos, setPendingFolderPhotos] = useState([]);
@@ -109,7 +133,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
         }, section.projectId);
 
         return () => unsubscribe();
-    }, [section?.docId, user]);
+    }, [section?.docId, section?.projectId, user]);
 
     useEffect(() => {
         if (editorRef.current) {
@@ -168,7 +192,10 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                     // Ignore malformed note HTML
                 }
             }
-            if (isMounted) setGalleryPhotos(photos);
+            if (isMounted) {
+                galleryPhotosRef.current = photos;
+                setGalleryPhotos(photos);
+            }
         };
         extractPhotos();
         return () => {
@@ -176,6 +203,31 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
             objectUrls.forEach(u => URL.revokeObjectURL(u));
         };
     }, [details]);
+
+    const handleHistoryImageClick = useCallback((detailId, src, mediaId, imgIdxInDetail) => {
+        const foundIdx = findGalleryPhotoIndex(galleryPhotosRef.current, {
+            detailId,
+            src,
+            mediaId,
+            imgIdxInDetail,
+        });
+        setLightboxState({
+            src,
+            detailId,
+            mediaId,
+            imgIdxInDetail,
+            initialIndex: foundIdx >= 0 ? foundIdx : -1,
+        });
+    }, []);
+
+    const lightboxInitialIndex = useMemo(() => {
+        if (!lightboxState) return 0;
+        if (typeof lightboxState.initialIndex === 'number' && lightboxState.initialIndex >= 0) {
+            return lightboxState.initialIndex;
+        }
+        const foundIdx = findGalleryPhotoIndex(galleryPhotos, lightboxState);
+        return foundIdx >= 0 ? foundIdx : 0;
+    }, [lightboxState, galleryPhotos]);
 
 
     const [recordingDuration, setRecordingDuration] = useState(0);
@@ -672,18 +724,7 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
                             onEditCancel={() => setEditingId(null)}
                             onEditSave={(content) => handleUpdate(detail, content)}
                             onDelete={() => handleDelete(detail.id)}
-                            onImageClick={(src, mediaId, imgIdxInDetail) => {
-                                let foundIdx = galleryPhotos.findIndex(p =>
-                                    p.src === src || (mediaId && p.mediaId === mediaId)
-                                );
-                                if (foundIdx < 0 && typeof imgIdxInDetail === 'number' && imgIdxInDetail >= 0) {
-                                    foundIdx = galleryPhotos.findIndex(p => p.detailId === detail.id && p.imgIndexInDetail === imgIdxInDetail);
-                                }
-                                if (foundIdx < 0) {
-                                    foundIdx = galleryPhotos.findIndex(p => p.detailId === detail.id);
-                                }
-                                setLightboxState({ src, initialIndex: foundIdx >= 0 ? foundIdx : 0 });
-                            }}
+                            onImageClick={handleHistoryImageClick}
                         />
                     </div>
                 ))}
@@ -1054,9 +1095,10 @@ const DetailEditor = ({ section, projectId = null, onUpdate, readOnly = false, c
             {/* Image Lightbox Popup */}
             {lightboxState && (
                 <ImageLightbox
+                    key={lightboxInitialIndex}
                     src={lightboxState.src}
                     photos={galleryPhotos}
-                    initialIndex={lightboxState.initialIndex}
+                    initialIndex={lightboxInitialIndex}
                     onClose={() => setLightboxState(null)}
                 />
             )}
@@ -1458,7 +1500,7 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
                                 e.preventDefault();
                                 const allImgs = Array.from(e.currentTarget.querySelectorAll('img'));
                                 const imgIdxInDetail = allImgs.indexOf(e.target);
-                                onImageClick(e.target.src, e.target.getAttribute('data-media-id'), imgIdxInDetail);
+                                onImageClick(detail.id, e.target.src, e.target.getAttribute('data-media-id'), imgIdxInDetail);
                             }
                         }
                     }}
@@ -1481,7 +1523,8 @@ const HistoryItem = React.memo(({ detail, readOnly = false, isEditing, transcrib
            prevProps.detail.mediaSyncError === nextProps.detail.mediaSyncError &&
            prevProps.readOnly === nextProps.readOnly &&
            prevProps.isEditing === nextProps.isEditing &&
-           prevProps.modelProgress === nextProps.modelProgress;
+           prevProps.modelProgress === nextProps.modelProgress &&
+           prevProps.onImageClick === nextProps.onImageClick;
 });
 
 export default DetailEditor;
