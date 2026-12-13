@@ -35,32 +35,9 @@ const parseCoords = (coordString) => {
     return null;
 };
 
-const createLocationIcon = (hasEvaluated, tripCount) => {
+const createLocationIcon = (hasEvaluated) => {
     const bg = hasEvaluated ? '#22c55e' : '#f59e0b';
     const border = hasEvaluated ? '#15803d' : '#b45309';
-
-    if (tripCount > 1) {
-        return L.divIcon({
-            className: 'custom-map-marker',
-            html: `<div style="
-                min-width: 24px; height: 24px; padding: 0 5px;
-                background: ${bg};
-                border: 2px solid #ffffff;
-                outline: 2px solid ${border};
-                border-radius: 9999px;
-                color: #ffffff;
-                font-size: 11px;
-                font-weight: 700;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                box-shadow: 0 2px 6px rgba(0,0,0,0.45);
-            ">${tripCount}</div>`,
-            iconSize: [24, 24],
-            iconAnchor: [12, 12],
-            popupAnchor: [0, -14],
-        });
-    }
 
     return L.divIcon({
         className: 'custom-map-marker',
@@ -568,7 +545,7 @@ const AllLocationsMap = ({ projects, theme, onOpenSection }) => {
                         <Marker
                             key={loc.key}
                             position={[loc.lat, loc.lng]}
-                            icon={createLocationIcon(loc.hasEvaluated, loc.occurrences.length)}
+                            icon={createLocationIcon(loc.hasEvaluated)}
                         >
                             <Popup maxWidth={300} minWidth={230}>
                                 <div style={{ fontSize: '0.84rem', lineHeight: 1.45, color: '#0f172a' }}>
