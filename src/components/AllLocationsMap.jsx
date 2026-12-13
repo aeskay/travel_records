@@ -224,22 +224,21 @@ const AllLocationsMap = ({ projects, theme, onOpenSection }) => {
     }, [allEntries]);
 
     const availableDistricts = useMemo(() => {
-        const set = new Set();
+        const map = new Map();
         uniqueLocations.forEach((l) => {
-            if (l.district) set.add(l.district);
+            const raw = (l.district || '').trim();
+            if (!raw) return;
+            const key = raw.toLowerCase();
+            if (!map.has(key)) map.set(key, raw);
         });
-        return Array.from(set).sort();
+        return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
     }, [uniqueLocations]);
 
     const stats = useMemo(() => {
-        const districts = new Set();
-        const counties = new Set();
         let evaluated = 0;
         let multiTrip = 0;
 
         uniqueLocations.forEach((loc) => {
-            if (loc.district) districts.add(loc.district);
-            if (loc.county) counties.add(loc.county);
             if (loc.hasEvaluated) evaluated++;
             if (loc.occurrences.length > 1) multiTrip++;
         });
@@ -248,8 +247,6 @@ const AllLocationsMap = ({ projects, theme, onOpenSection }) => {
             total: uniqueLocations.length,
             evaluated,
             pending: uniqueLocations.length - evaluated,
-            districts: districts.size,
-            counties: counties.size,
             multiTrip,
         };
     }, [uniqueLocations]);
@@ -275,7 +272,7 @@ const AllLocationsMap = ({ projects, theme, onOpenSection }) => {
             if (tripFilter !== 'all' && !loc.occurrences.some((o) => o.project.id === tripFilter)) {
                 return false;
             }
-            if (districtFilter !== 'all' && loc.district !== districtFilter) {
+            if (districtFilter !== 'all' && (loc.district || '').trim().toLowerCase() !== districtFilter.toLowerCase()) {
                 return false;
             }
             if (statusFilter === 'evaluated' && !loc.hasEvaluated) return false;
@@ -364,16 +361,6 @@ const AllLocationsMap = ({ projects, theme, onOpenSection }) => {
                 {stats.multiTrip > 0 && (
                     <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 border border-blue-500/25">
                         <strong>{stats.multiTrip}</strong> Multi-Trip
-                    </span>
-                )}
-                {stats.districts > 0 && (
-                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[hsl(var(--card))] border border-[hsl(var(--border))]">
-                        <strong>{stats.districts}</strong> {stats.districts === 1 ? 'District' : 'Districts'}
-                    </span>
-                )}
-                {stats.counties > 0 && (
-                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[hsl(var(--card))] border border-[hsl(var(--border))]">
-                        <strong>{stats.counties}</strong> {stats.counties === 1 ? 'County' : 'Counties'}
                     </span>
                 )}
             </div>
