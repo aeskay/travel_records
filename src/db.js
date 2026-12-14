@@ -1,5 +1,6 @@
 import { db, auth } from './firebase';
 import { getLocalMedia } from './utils/mediaStore';
+import { getDefaultHomeLocation } from './utils/defaultHomeLocation';
 import {
     collection,
     getDocs,
@@ -155,6 +156,12 @@ export const createProject = async (name, username) => {
     const ownerEmail = (currentUser?.email || (username?.includes('@') ? username : '')).trim().toLowerCase();
     const ownerUid = currentUser?.uid || null;
 
+    const defaultHome = getDefaultHomeLocation();
+    const initialHomeLocation = {
+        name: defaultHome.name,
+        coordinates: defaultHome.coordinates,
+    };
+
     const newProject = {
         name,
         createdBy: username,
@@ -165,6 +172,8 @@ export const createProject = async (name, username) => {
         createdAt: new Date().toISOString(),
         startDate: today.toISOString().split('T')[0], // YYYY-MM-DD
         endDate: tomorrow.toISOString().split('T')[0], // YYYY-MM-DD
+        startLocation: initialHomeLocation,
+        endLocation: initialHomeLocation,
         users: [{ email: ownerEmail || username, role: 'admin' }] // Creator is always admin
     };
     const docRef = await addDoc(projectsRef, newProject);

@@ -6,6 +6,7 @@ import { Plus, FolderOpen, Loader, Trash2, Edit2, Map, MapPin, Calendar, X, Chec
 import { useNotification } from '../context/NotificationContext';
 import GlobalSearch from './GlobalSearch';
 import SavePhotosSettingCard from './SavePhotosSettingCard';
+import DefaultHomeSettingCard from './DefaultHomeSettingCard';
 import AllLocationsMap from './AllLocationsMap';
 import './ProjectSelection.css';
 
@@ -801,6 +802,7 @@ const ProjectSelection = ({ user, onSelectProject, onNavigateToSection }) => {
                             </div>
 
                             <SavePhotosSettingCard />
+                            <DefaultHomeSettingCard />
                         </div>
                     )}
 

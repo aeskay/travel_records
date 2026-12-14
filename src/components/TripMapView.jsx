@@ -10,10 +10,11 @@ import { saveSharedDaysPlan, getSharedDaysPlan, updateProject } from '../db';
 import { exportToExcel } from '../utils/exportUtils';
 import { useNotification } from '../context/NotificationContext';
 import { getAccurateCurrentPosition } from '../utils/geoUtils';
+import { getDefaultHomeLocation, DEFAULT_HOME_COORDS } from '../utils/defaultHomeLocation';
 import { useLocation } from '../context/LocationContext';
 
 // --- Constants ---
-const DEFAULT_HOME_POSITION = [33.58703457593024, -101.87436165377096];
+const DEFAULT_HOME_POSITION = DEFAULT_HOME_COORDS;
 const CARTO_KEY = import.meta.env.VITE_CARTO_API_KEY || 'cb1_3x0o_1_0e98f5ff4c4adb42019dcfeb';
 const DARK_TILES = `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png${CARTO_KEY ? `?key=${CARTO_KEY}` : ''}`;
 const LIGHT_TILES = `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png${CARTO_KEY ? `?key=${CARTO_KEY}` : ''}`;
@@ -573,18 +574,28 @@ const TripMapView = ({ sections, selectedSection, onSelectSection, onBack, onUpd
     const [showExportMenu, setShowExportMenu] = useState(false);
 
     // Start & End Location State
-    const [startPosition, setStartPosition] = useState(DEFAULT_HOME_POSITION);
-    const [startName, setStartName] = useState('Texas Tech');
+    const initialDefaultHome = useMemo(() => {
+        const home = getDefaultHomeLocation();
+        return {
+            name: home.name,
+            coords: parseCoords(home.coordinates) || DEFAULT_HOME_POSITION,
+        };
+    }, []);
+    const [startPosition, setStartPosition] = useState(initialDefaultHome.coords);
+    const [startName, setStartName] = useState(initialDefaultHome.name);
     const [isEditingStart, setIsEditingStart] = useState(false);
 
-    const [endPosition, setEndPosition] = useState(DEFAULT_HOME_POSITION);
-    const [endName, setEndName] = useState('Texas Tech');
+    const [endPosition, setEndPosition] = useState(initialDefaultHome.coords);
+    const [endName, setEndName] = useState(initialDefaultHome.name);
     const [isEditingEnd, setIsEditingEnd] = useState(false);
     const [isLocating, setIsLocating] = useState(false);
 
     // Derived Locations from Project
     useEffect(() => {
         if (project) {
+            const fallbackHome = getDefaultHomeLocation();
+            const fallbackCoords = parseCoords(fallbackHome.coordinates) || DEFAULT_HOME_POSITION;
+
             // Start Location
             const sLoc = project.startLocation || project.homeLocation;
             if (sLoc) {
@@ -592,8 +603,8 @@ const TripMapView = ({ sections, selectedSection, onSelectSection, onBack, onUpd
                 if (coords) setStartPosition(coords);
                 if (sLoc.name) setStartName(sLoc.name);
             } else {
-                setStartPosition(DEFAULT_HOME_POSITION);
-                setStartName('Texas Tech');
+                setStartPosition(fallbackCoords);
+                setStartName(fallbackHome.name);
             }
 
             // End Location
@@ -603,8 +614,8 @@ const TripMapView = ({ sections, selectedSection, onSelectSection, onBack, onUpd
                 if (coords) setEndPosition(coords);
                 if (eLoc.name) setEndName(eLoc.name);
             } else {
-                setEndPosition(DEFAULT_HOME_POSITION);
-                setEndName('Texas Tech');
+                setEndPosition(fallbackCoords);
+                setEndName(fallbackHome.name);
             }
         }
     }, [project]);
