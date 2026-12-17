@@ -38,6 +38,8 @@ function AppContent() {
   const [currentView, setCurrentView] = useState('dashboard');
   const lastBackPressRef = useRef(0);
   const isExitingRef = useRef(false);
+  const isPopTransitionRef = useRef(false);
+  const suppressNextPopRef = useRef(0);
   const [pendingSection, setPendingSection] = useState(null);
   const activeProjectIdRef = useRef(null);
   const [pendingMedia, setPendingMedia] = useState({ localCount: 0, remoteCount: 0 });
@@ -62,73 +64,144 @@ function AppContent() {
     setCurrentProject(project || null);
   }, []);
 
-  // Sync state with history for back button handling
+  const hasOpenModal = Boolean(
+    editingSection || isImportModalOpen || isManualModalOpen || transferMode || showSyncModal
+  );
+
+  let baseDepth = 1; // 1 = Home (Trip Selection)
+  if (currentProject) {
+    if (currentView !== 'dashboard' && selectedSection) {
+      baseDepth = 4; // Map / Settings opened while viewing a Section
+    } else if (selectedSection || currentView !== 'dashboard') {
+      baseDepth = 3; // Section Detail OR Trip Map / Settings
+    } else {
+      baseDepth = 2; // Trip Overview (dashboard)
+    }
+  }
+  const targetDepth = baseDepth + (hasOpenModal ? 1 : 0);
+
+  const ensureHistorySeeded = useCallback(() => {
+    if (window.history.state?._appSeeded) return true;
+    // Wait for genuine user activation before seeding history so Chrome doesn't skip entries on Back
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+      return false;
+    }
+    window.history.replaceState({ _appSeeded: true, _depth: 0, page: 'guard' }, '', '');
+    window.history.pushState({ _appSeeded: true, _depth: 1 }, '', '');
+    return true;
+  }, []);
+
+  // Seed base [guard(0), home(1)] on first genuine user tap/key press
   useEffect(() => {
-    // When view, selection, or current project changes, push to history
-    const state = {
-      projectId: currentProject?.id || null,
-      view: currentView,
-      sectionId: selectedSection?.docId || null
+    if (window.history.state?._appSeeded) return;
+    const handleFirstActivation = () => {
+      ensureHistorySeeded();
     };
-    window.history.pushState(state, null, "");
-  }, [currentProject?.id, currentView, selectedSection?.docId]);
+    window.addEventListener('pointerdown', handleFirstActivation, { capture: true, passive: true, once: true });
+    window.addEventListener('keydown', handleFirstActivation, { capture: true, passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstActivation, { capture: true });
+      window.removeEventListener('keydown', handleFirstActivation, { capture: true });
+    };
+  }, [ensureHistorySeeded]);
+
+  // Keep browser history depth synced ONLY for forward or UI-triggered transitions (never after popstate)
+  useEffect(() => {
+    if (isPopTransitionRef.current) {
+      isPopTransitionRef.current = false;
+      return;
+    }
+    if (!ensureHistorySeeded()) return;
+
+    const currentDepth = typeof window.history.state?._depth === 'number'
+      ? window.history.state._depth
+      : 1;
+
+    if (targetDepth > currentDepth) {
+      for (let d = currentDepth + 1; d <= targetDepth; d++) {
+        window.history.pushState({ _appSeeded: true, _depth: d }, '', '');
+      }
+    } else if (targetDepth < currentDepth) {
+      suppressNextPopRef.current += 1;
+      window.history.go(targetDepth - currentDepth);
+    }
+  }, [targetDepth, ensureHistorySeeded]);
 
   useEffect(() => {
     const handlePopState = (event) => {
       if (isExitingRef.current) return;
+      if (suppressNextPopRef.current > 0) {
+        suppressNextPopRef.current -= 1;
+        return;
+      }
 
       // Close open modals first if any
       if (editingSection) {
+        isPopTransitionRef.current = true;
         setEditingSection(null);
         return;
       }
       if (isImportModalOpen) {
+        isPopTransitionRef.current = true;
         setIsImportModalOpen(false);
         return;
       }
       if (isManualModalOpen) {
+        isPopTransitionRef.current = true;
         setIsManualModalOpen(false);
         return;
       }
       if (transferMode) {
+        isPopTransitionRef.current = true;
         setTransferMode(null);
         setTransferSection(null);
         return;
       }
+      if (showSyncModal) {
+        isPopTransitionRef.current = true;
+        setShowSyncModal(false);
+        return;
+      }
 
-      // If we have a selected section, return to dashboard
-      if (selectedSection) {
+      // If in another view inside a project (e.g. Map / Settings), step back
+      if (currentProject && currentView !== 'dashboard') {
+        isPopTransitionRef.current = true;
+        setCurrentView('dashboard');
+        return;
+      }
+
+      // If viewing a section detail, return to Trip Overview
+      if (currentProject && selectedSection) {
+        isPopTransitionRef.current = true;
         setSelectedSection(null);
         setCurrentView('dashboard');
         return;
       }
 
-      // If in another view inside a project, return to dashboard
-      if (currentView !== 'dashboard') {
-        setCurrentView('dashboard');
-        return;
-      }
-
-      // If on the trip dashboard, navigate back to All Trips
+      // If on Trip Overview, navigate back to Home (Trip Selection)
       if (currentProject) {
+        isPopTransitionRef.current = true;
         selectProject(null);
         return;
       }
 
-      // If already at All Trips and no selection, handle exit warning
+      // Already at Home (Trip Selection) -> double-back to exit cleanly
       const now = Date.now();
       if (now - lastBackPressRef.current < 2000) {
-        // Exit app (let browser handle it)
         isExitingRef.current = true;
         window.history.back();
         setTimeout(() => {
           isExitingRef.current = false;
         }, 2500);
       } else {
-        // Prevent default back (which would exit SPA)
-        window.history.pushState(null, null, "");
         lastBackPressRef.current = now;
         showToast("Press back again to close app");
+        if (event.state?._appSeeded) {
+          suppressNextPopRef.current += 1;
+          window.history.forward();
+        } else {
+          window.history.pushState({ _appSeeded: true, _depth: 1 }, '', '');
+        }
       }
     };
 
@@ -142,6 +215,7 @@ function AppContent() {
     isImportModalOpen,
     isManualModalOpen,
     transferMode,
+    showSyncModal,
     showToast,
     selectProject
   ]);
